@@ -12,6 +12,7 @@ public struct ExpandedIslandView: View {
     @ObservedObject public var store: IslandStateStore
     public let dimensions: IslandDimensions
     public let dragParallax: CGSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var tabNamespace
     @Namespace private var themePillNamespace
     @StateObject private var hoverState = ExpandedHeaderHoverState()
@@ -86,14 +87,6 @@ public struct ExpandedIslandView: View {
                 }
 
                 tabContent
-                    .id(store.activeTab)
-                    .transition(
-                        .asymmetric(
-                            insertion: .opacity.combined(with: .scale(scale: 0.975, anchor: .center)),
-                            removal: .opacity
-                        )
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .padding(.top, 10)
             .padding(.horizontal, ear + 18)
@@ -467,31 +460,30 @@ public struct ExpandedIslandView: View {
             }
 
             tabContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(dimensions.contentPadding)
         .frame(width: dimensions.width, height: dimensions.height)
         .animation(IslandPhysics.tabSwitchSpring, value: store.isThemePickerOpen)
     }
 
-    @ViewBuilder
     private var tabContent: some View {
         ZStack {
-            switch store.activeTab {
-            case .media:
-                MediaTabView(store: store)
-                    .transition(.islandContentBlur)
-            case .todo:
-                TodoTabView(store: store)
-                    .transition(.islandContentBlur)
-            case .shelf:
-                ShelfTabView(store: store)
-                    .transition(.islandContentBlur)
-            case .system:
-                SystemTabView(store: store)
-                    .transition(.islandContentBlur)
+            Group {
+                switch store.activeTab {
+                case .media: MediaTabView(store: store)
+                case .todo: TodoTabView(store: store)
+                case .shelf: ShelfTabView(store: store)
+                case .system: SystemTabView(store: store)
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id(store.activeTab)
+            .transition(reduceMotion ? .opacity : .asymmetric(
+                insertion: .offset(x: 40 * store.tabDirection).combined(with: .opacity),
+                removal: .opacity
+            ))
         }
+        .modifier(SwipeFeedback(swipe: store.tabSwipe, tab: store.activeTab, theme: theme))
         .animation(IslandPhysics.tabSwitchSpring, value: store.activeTab)
     }
 

@@ -159,6 +159,8 @@ public struct PeekIslandView: View {
                         Image(systemName: store.media.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(theme.primaryButtonForeground)
+                            .contentTransition(.symbolEffect(.replace))
+                            .animation(IslandPhysics.microSpring, value: store.media.isPlaying)
                             .offset(x: store.media.isPlaying ? 0 : 0.8)
                             .frame(width: 28, height: 28)
                             .background(theme.primaryButtonGradient, in: Circle())

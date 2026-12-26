@@ -119,6 +119,7 @@ public enum AudioVisualizerMath {
 // MARK: - 60-120fps SwiftUI Audio Visualizer View
 
 public struct AudioVisualizerView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let isPlaying: Bool
     public let colors: [Color]
     public let style: VisualizerStyle
@@ -151,7 +152,7 @@ public struct AudioVisualizerView: View {
     public var body: some View {
         if let staticPhase {
             barsBody(at: staticPhase)
-        } else if !isPlaying || isPausedTimeline {
+        } else if !isPlaying || isPausedTimeline || reduceMotion {
             // Zero-idle-burn: never spin a TimelineView when paused/silent.
             barsBody(at: 0)
         } else {

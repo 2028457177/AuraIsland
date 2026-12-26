@@ -198,8 +198,20 @@ public final class IslandStateStore: ObservableObject {
     private static let hoverPeekOnlyDefaultsKey = "com.auraisland.hoverOpensPeekOnly"
     private static let selectedThemeDefaultsKey = "com.auraisland.selectedTheme"
 
-    @Published public var mode: IslandMode = .collapsed
-    @Published public var activeTab: IslandTab = .media
+    let tabSwipe = TabSwipe()
+    private(set) var tabDirection: CGFloat = 1
+    @Published public var mode: IslandMode = .collapsed {
+        didSet {
+            if mode != .expanded { tabSwipe.reset() }
+        }
+    }
+    @Published public var activeTab: IslandTab = .media {
+        didSet {
+            guard activeTab != oldValue else { return }
+            tabDirection = activeTab.order > oldValue.order ? 1 : -1
+            tabSwipe.reset()
+        }
+    }
     @Published public var transientHUD: TransientHUDItem? = nil
     @Published public var isHovering: Bool = false
     @Published public var isPinned: Bool = false

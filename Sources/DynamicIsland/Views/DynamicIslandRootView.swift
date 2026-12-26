@@ -12,6 +12,7 @@ public struct DynamicIslandRootView: View {
     @ObservedObject public var store: IslandStateStore
     public let usePanelCanvasFrame: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var interaction = RootInteractionState()
 
     public init(
@@ -33,6 +34,12 @@ public struct DynamicIslandRootView: View {
 
     public var body: some View {
         let islandStack = islandBody
+            .transaction { transaction in
+                if reduceMotion {
+                    transaction.animation = nil
+                    transaction.disablesAnimations = true
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
         if usePanelCanvasFrame {
@@ -53,7 +60,7 @@ public struct DynamicIslandRootView: View {
         // - Dragging down stretches the bottom belly; dragging up compresses with outward side bulge.
         // - Dragging left/right asymmetrically extends the pulled wall outward (keeping the opposite wall pinned)
         //   AND applies smooth liquid S-curve bottom skew (`liquidSkewX`) toward the exact cursor vector!
-        let drag = interaction.dragTranslation
+        let drag = reduceMotion ? CGSize.zero : interaction.dragTranslation
         let pullX = IslandPhysics.rubberBandOffset(drag.width, limit: 30, resistance: 0.50)
         let pullDown = IslandPhysics.rubberBandOffset(max(0, drag.height), limit: 26, resistance: 0.48)
         let pullUp = IslandPhysics.rubberBandOffset(min(0, drag.height), limit: 12, resistance: 0.38)
@@ -154,7 +161,7 @@ public struct DynamicIslandRootView: View {
             // 4. Permanent champagne-rose specular shimmer (strictly masked below hardware top band)
             Color.clear
                 .islandSpecularShimmer(
-                    isActive: !store.isSnapshotMode && !showsCollapsed && (isExpanded || store.isHovering || store.isDraggingFile),
+                    isActive: !reduceMotion && !store.isSnapshotMode && !showsCollapsed && (isExpanded || store.isHovering || store.isDraggingFile),
                     tint: theme.tertiaryAccent,
                     opacity: shimmerOpacity,
                     duration: 6.4,
@@ -179,6 +186,21 @@ public struct DynamicIslandRootView: View {
         .overlay(alignment: .top) {
             lockedStateContentLayers(dragParallax: CGSize(width: pullX, height: pullY))
                 .offset(x: -shellOffsetX, y: 0)
+        }
+        .overlay(alignment: .bottom) {
+            let movement = interaction.dragTranslation
+            if isExpanded && movement.height < -8 && -movement.height > abs(movement.width) * 1.15 {
+                let ready = movement.height < -Self.collapseDistance
+                Capsule()
+                    .fill(ready ? theme.primaryAccent : theme.textSecondary)
+                    .frame(width: ready && !reduceMotion ? 44 : 28, height: 3)
+                    .shadow(color: theme.primaryAccent.opacity(ready ? 0.65 : 0), radius: 3)
+                    .padding(.bottom, 5)
+                    .animation(IslandPhysics.microSpring, value: ready)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
         }
         .clipShape(shape)
         // Permanent open specular rim for Peek / Expanded / HUD states
@@ -210,7 +232,7 @@ public struct DynamicIslandRootView: View {
                     lineWidth: store.isDraggingFile ? 1.15 : 0.85,
                     opacity: auroraOpacity,
                     speed: store.isDraggingFile ? 42 : 20,
-                    isActive: !store.isSnapshotMode && !showsCollapsed,
+                    isActive: !reduceMotion && !store.isSnapshotMode && !showsCollapsed,
                     staticAngleDegrees: store.isSnapshotMode ? 42 : nil
                 )
                 .mask(
@@ -504,6 +526,8 @@ public struct DynamicIslandRootView: View {
         .animation(IslandPhysics.microSpring, value: isTargeted)
     }
 
+    private static let collapseDistance: CGFloat = 26
+
     private var islandDragGesture: some Gesture {
         DragGesture(minimumDistance: 10)
             .onChanged { value in
@@ -521,7 +545,7 @@ public struct DynamicIslandRootView: View {
                 if dy > dx * 1.15 {
                     if vertical > 28 && store.mode != .expanded {
                         store.expand()
-                    } else if vertical < -26 && store.mode == .expanded {
+                    } else if vertical < -Self.collapseDistance && store.mode == .expanded {
                         store.collapse(force: true)
                     }
                 }

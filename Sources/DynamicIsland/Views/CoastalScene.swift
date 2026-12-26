@@ -1,10 +1,13 @@
 import SwiftUI
 
-/// A still illustration for the player launcher. All geometry uses the same
+/// A time-sampled illustration for the player launcher. All geometry uses the same
 /// scale on both axes so the sun stays round on the shorter external layout.
 struct CoastalScene: View, Equatable {
     let theme: IslandTheme
     let isDay: Bool
+    var time: TimeInterval = 0
+    var beamSlope: CGFloat = 0.125
+    var pulseAge: TimeInterval = .infinity
 
     var body: some View {
         Canvas { context, size in
@@ -44,13 +47,18 @@ struct CoastalScene: View, Equatable {
                 ]), startPoint: .zero, endPoint: CGPoint(x: 0, y: horizon)
             ))
 
+            let pulse = pulseAge >= 0 && pulseAge < 1.4 ? sin(.pi * pulseAge / 1.4) : 0
             if isDay {
-                // Small gulls against the light sky.
+                // Give each gull a distinct glide and wingbeat.
                 for p in [CGPoint(x: 97, y: 67), CGPoint(x: 112, y: 58), CGPoint(x: 121, y: 71)] {
+                    let phase = time * 1.1 + p.x * 0.4
+                    let lift = sin(phase * 3) * 1.6
+                    let p = CGPoint(x: p.x + 12 * sin(time * 0.6) + pulse * (p.x - 110) * 0.7,
+                                    y: p.y + 3 * sin(phase) - pulse * 11)
                     var bird = Path()
-                    bird.move(to: CGPoint(x: p.x - 6, y: p.y - 2))
+                    bird.move(to: CGPoint(x: p.x - 6, y: p.y - 2 + lift))
                     bird.addQuadCurve(to: p, control: CGPoint(x: p.x - 2, y: p.y - 2))
-                    bird.addQuadCurve(to: CGPoint(x: p.x + 5, y: p.y - 3), control: CGPoint(x: p.x + 2, y: p.y - 3))
+                    bird.addQuadCurve(to: CGPoint(x: p.x + 5, y: p.y - 3 + lift), control: CGPoint(x: p.x + 2, y: p.y - 3))
                     context.stroke(bird, with: .color(ink.opacity(0.75)), lineWidth: 0.9)
                 }
             } else {
@@ -58,7 +66,19 @@ struct CoastalScene: View, Equatable {
                     let point = CGPoint(x: (i * 113) % 291, y: (i * 37 + i * i * 3) % 91)
                     let bright = i.isMultiple(of: 11)
                     if bright { glow(point, radius: 4, color: .white.opacity(0.36)) }
-                    disc(point, radius: bright ? 0.84 : 0.46, color: .white.opacity(0.76))
+                    disc(point, radius: bright ? 0.84 : 0.46, color: .white.opacity(0.64 + 0.30 * sin(time * 1.9 + Double(i))))
+                }
+                if pulse > 0 {
+                    let progress = pulseAge / 1.4
+                    let head = CGPoint(x: 260 - progress * 195, y: 9 + progress * 76)
+                    let tail = CGPoint(x: head.x + 49 * pulse, y: head.y - 19 * pulse)
+                    var trail = Path()
+                    trail.addLines([head, tail])
+                    context.stroke(trail, with: .linearGradient(
+                        Gradient(colors: [.white.opacity(pulse), .clear]), startPoint: head, endPoint: tail
+                    ), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
+                    glow(head, radius: 9, color: light.opacity(0.88 * pulse))
+                    disc(head, radius: 1.35 * pulse, color: .white)
                 }
             }
 
@@ -95,21 +115,32 @@ struct CoastalScene: View, Equatable {
             glow(CGPoint(x: sun.x, y: horizon), radius: 48, color: sky[2].opacity(0.43))
             for i in 0..<96 {
                 let y = CGFloat(i) * 0.67
-                let x = sun.x + sin(y * 3.1) * (8 + y * 0.27)
-                let w = 2 + (cos(y * 4) + 1) * 10
+                let x = sun.x + sin(y * 3.1 + 0.48 * sin(y * 0.22 - time * 2.1)) * (8 + y * 0.27)
+                let w = 2 + (cos(y * 4 + time * 1.45) + 1) * 10
                 let ripple = CGRect(x: x - w / 2, y: horizon + y, width: w, height: 0.5)
                 context.fill(Path(ripple), with: .color(light.opacity((1 - y / 65) * 0.75)))
+            }
+
+            if pulse > 0 {
+                for delay in [0.0, 0.22] where pulseAge > delay {
+                    let age = (pulseAge - delay) / (1.4 - delay)
+                    let radius = 52 * sqrt(age)
+                    let ring = CGRect(x: sun.x - radius, y: horizon + 20 - radius * 0.16,
+                                      width: radius * 2, height: radius * 0.32)
+                    context.stroke(Path(ellipseIn: ring), with: .color(light.opacity(0.72 * (1 - age))), lineWidth: 0.85)
+                }
             }
 
             // Lighthouse on the near cliff, including the gallery, lantern and roof.
             let tower = CGPoint(x: 223, y: 83)
             context.translateBy(x: tower.x, y: tower.y)
             if !isDay {
+                let endY = 124 * beamSlope
                 var beam = Path()
-                beam.addLines([.zero, CGPoint(x: -100, y: 1), CGPoint(x: -100, y: 24)])
+                beam.addLines([.zero, CGPoint(x: -124, y: endY - 14), CGPoint(x: -124, y: endY + 14)])
                 beam.closeSubpath()
                 context.fill(beam, with: .linearGradient(
-                    Gradient(colors: [light.opacity(0.56), .clear]), startPoint: .zero, endPoint: CGPoint(x: -100, y: 0)
+                    Gradient(colors: [light.opacity(0.61), .clear]), startPoint: .zero, endPoint: CGPoint(x: -124, y: endY)
                 ))
             }
             silhouette([.init(x: -5, y: 4), .init(x: 5, y: 4), .init(x: 9, y: 36), .init(x: -9, y: 36)], color: ink)
@@ -124,7 +155,7 @@ struct CoastalScene: View, Equatable {
             for i in 0..<3 {
                 context.fill(Path(CGRect(x: 1, y: 11 + 9 * i, width: 1, height: 3)), with: .color(light))
             }
-            if !isDay { glow(.zero, radius: 14, color: light.opacity(0.86)) }
+            if !isDay { glow(.zero, radius: 14 + 2 * sin(time * 2.5), color: light.opacity(0.86)) }
             context.translateBy(x: -tower.x, y: -tower.y)
             coast([50, 78, 94, 107, 114, 121, 130, 139, 155, 165, 182, 150, 117, 120, 108, 99],
                   color: ink.opacity(0.91), roughness: 1.45)
@@ -146,7 +177,6 @@ struct CoastalScene: View, Equatable {
                 ], startPoint: .top, endPoint: .bottom)
             }
         }
-        .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }

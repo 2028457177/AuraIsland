@@ -98,6 +98,7 @@ public enum IslandPhysics {
 // MARK: - Tactile Micro-Spring Button Style
 
 public struct IslandPressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     public let pressScaleIntensity: CGFloat
 
     public init(pressScaleIntensity: CGFloat = 0.045) {
@@ -106,8 +107,8 @@ public struct IslandPressButtonStyle: ButtonStyle {
 
     public func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(IslandPhysics.pressScale(isPressed: configuration.isPressed, intensity: pressScaleIntensity))
+            .scaleEffect(reduceMotion ? 1 : IslandPhysics.pressScale(isPressed: configuration.isPressed, intensity: pressScaleIntensity))
             .brightness(configuration.isPressed ? 0.06 : 0.0)
-            .animation(IslandPhysics.microSpring, value: configuration.isPressed)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.075) : IslandPhysics.microSpring, value: configuration.isPressed)
     }
 }

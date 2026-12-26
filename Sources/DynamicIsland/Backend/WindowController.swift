@@ -159,6 +159,13 @@ private final class GlobalHotKeyRegistrar: @unchecked Sendable {
 // MARK: - Borderless Floating Island Panel (True WindowServer Click-Through)
 
 public final class AuraIslandPanel: NSPanel {
+    var handleScroll: ((NSEvent) -> Bool)?
+
+    public override func sendEvent(_ event: NSEvent) {
+        if event.type == .scrollWheel, handleScroll?(event) == true { return }
+        super.sendEvent(event)
+    }
+
     public init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -301,6 +308,23 @@ public final class IslandWindowController {
         )
 
         self.panel.contentView = self.hostingView
+        self.panel.handleScroll = { [weak self] event in
+            guard let self else { return false }
+            let store = self.store
+            guard store.mode == .expanded, !store.isEditingTodo, !store.isDraggingFile,
+                  !self.isLocalDragActive, event.hasPreciseScrollingDeltas,
+                  event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
+                  self.hostingView.strictVisibleRect.contains(event.locationInWindow)
+            else {
+                store.tabSwipe.reset()
+                return false
+            }
+            return store.tabSwipe.handle(
+                phase: event.phase, momentum: event.momentumPhase,
+                dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, tab: store.activeTab,
+                select: store.selectTab
+            )
+        }
         self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
 
         positionPanelOnActiveScreen()
@@ -600,6 +624,7 @@ public final class IslandWindowController {
             let isLeftDown = event.type == .leftMouseDown
             Self.runOnMainActor {
                 if isLeftDown {
+                    self?.store.tabSwipe.reset()
                     self?.isLocalDragActive = true
                 }
                 self?.handleOutsideClickIfNeeded()
@@ -685,6 +710,7 @@ public final class IslandWindowController {
         )
         let inside = hoverRect.contains(mouse)
         if inside != lastTrackedHoverInside {
+            if !inside { store.tabSwipe.reset() }
             lastTrackedHoverInside = inside
             store.handleHoverChanged(inside)
         }

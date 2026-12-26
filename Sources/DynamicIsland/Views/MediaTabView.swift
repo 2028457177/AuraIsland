@@ -85,8 +85,8 @@ public struct MediaTabView: View {
         .padding(.leading, isNotched ? 16 : 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
-            CoastalScene(theme: theme, isDay: isDay)
-                .equatable()
+            InteractiveCoast(theme: theme, isDay: isDay,
+                             active: !store.isSnapshotMode && store.mode == .expanded && store.isHovering)
                 .padding(.horizontal, -18)
                 .padding(.bottom, -16)
                 .padding(.top, -8)
@@ -184,7 +184,8 @@ public struct MediaTabView: View {
             GeometryReader { proxy in
                 let width = max(1, proxy.size.width)
                 let fillWidth = width * displayedProgress
-                let isActive = timelineState.isHoveringTimeline || timelineState.dragScrubProgress != nil
+                let preview = canScrub ? (timelineState.dragScrubProgress ?? timelineState.hoverProgress) : nil
+                let isActive = preview != nil
                 let trackHeight: CGFloat = isActive ? 6.0 : 4.0
 
                 ZStack(alignment: .leading) {
@@ -211,29 +212,57 @@ public struct MediaTabView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .animation(IslandPhysics.microSpring, value: isActive)
+                .overlay(alignment: .topLeading) {
+                    if let preview {
+                        let x = width * preview
+                        let inset = min(width / 2, 74)
+                        if timelineState.dragScrubProgress == nil {
+                            Circle()
+                                .fill(theme.textPrimary.opacity(0.85))
+                                .frame(width: 5, height: 5)
+                                .position(x: x, y: 7)
+                                .allowsHitTesting(false)
+                        }
+                        Text(Self.formatDuration(preview * track.duration))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(theme.primaryButtonForeground)
+                            .padding(.horizontal, 6)
+                            .frame(height: 15)
+                            .background(theme.primaryButtonGradient, in: Capsule())
+                            .fixedSize()
+                            .position(x: min(width - inset, max(inset, x)), y: 25)
+                            .allowsHitTesting(false)
+                    }
+                }
                 .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let point) = phase, canScrub, store.mode == .expanded {
+                        timelineState.hoverProgress = min(1, max(0, point.x / width))
+                    } else {
+                        timelineState.hoverProgress = nil
+                    }
+                }
                 .gesture(
                     DragGesture(minimumDistance: 0)
                         .onChanged { value in
-                            guard canScrub else { return }
+                            guard canScrub, store.mode == .expanded else { return }
                             let fraction = min(1.0, max(0.0, value.location.x / width))
                             timelineState.dragScrubProgress = fraction
                         }
                         .onEnded { value in
-                            guard canScrub else { return }
+                            guard timelineState.dragScrubProgress != nil else { return }
+                            defer { timelineState.dragScrubProgress = nil }
+                            guard canScrub, store.mode == .expanded else { return }
                             let fraction = min(1.0, max(0.0, value.location.x / width))
                             store.media.seek(toProgress: fraction)
-                            timelineState.dragScrubProgress = nil
                         }
                 )
             }
             .frame(height: 14)
-            .onHover { hovering in
-                guard canScrub else { return }
-                withAnimation(IslandPhysics.microSpring) {
-                    timelineState.isHoveringTimeline = hovering
-                }
-            }
+            .onChange(of: store.mode) { timelineState.reset() }
+            .onChange(of: track.id) { timelineState.reset() }
+            .onDisappear { timelineState.reset() }
 
             HStack {
                 Text(liveElapsed)
@@ -299,6 +328,8 @@ public struct MediaTabView: View {
                     Image(systemName: store.media.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: store.isThemePickerOpen ? 13 : 15, weight: .bold))
                         .foregroundStyle(theme.primaryButtonForeground)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(IslandPhysics.microSpring, value: store.media.isPlaying)
                         .offset(x: store.media.isPlaying ? 0 : 1)
                         .frame(width: playSize, height: playSize)
                         .background(
@@ -373,6 +404,11 @@ private final class MediaSkipHoverState: ObservableObject {
 
 @MainActor
 private final class MediaTimelineState: ObservableObject {
-    @Published var isHoveringTimeline: Bool = false
-    @Published var dragScrubProgress: Double? = nil
+    @Published var hoverProgress: Double?
+    @Published var dragScrubProgress: Double?
+
+    func reset() {
+        hoverProgress = nil
+        dragScrubProgress = nil
+    }
 }
