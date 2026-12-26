@@ -188,10 +188,10 @@ public struct AmbientHaloModifier: ViewModifier {
                         .scaleEffect(x: 0.92, y: 0.78)
 
                     Capsule(style: .continuous)
-                        .fill(Color.black.opacity(0.32 * normalizedVisibility))
-                        .blur(radius: radius * 0.72)
-                        .offset(y: yOffset + 3)
-                        .scaleEffect(x: 0.95, y: 0.86)
+                        .fill(Color.black.opacity(0.50 * normalizedVisibility))
+                        .blur(radius: radius * 0.75)
+                        .offset(y: yOffset + 4)
+                        .scaleEffect(x: 0.96, y: 0.88)
                 }
                 .opacity(opacity > 0.001 ? 1.0 : 0.0)
                 .allowsHitTesting(false)
