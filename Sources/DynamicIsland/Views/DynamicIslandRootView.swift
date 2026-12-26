@@ -167,17 +167,18 @@ public struct DynamicIslandRootView: View {
                 .allowsHitTesting(false)
         }
         // Permanent Midnight Rose ambient halo + crisp contact shadow
+        // Strictly zero shadow/halo in collapsed/silent states so no smudge ever bleeds onto bright/white apps below the notch.
         .islandAmbientHalo(
             colors: store.effectiveGlowColors,
-            radius: isExpanded ? 26 : 16,
+            radius: isExpanded ? 24 : 14,
             opacity: haloOpacity,
-            yOffset: isExpanded ? 10 : 5
+            yOffset: isExpanded ? 8 : 4
         )
         .shadow(
-            color: IslandShadow.contactColor.opacity(isSilentNotchIdle ? 0.0 : (showsCollapsed ? 0.22 : 1.0)),
-            radius: showsCollapsed ? 4 : IslandShadow.contactRadius,
+            color: IslandShadow.contactColor.opacity(showsCollapsed ? 0.0 : (isExpanded ? 0.65 : 0.50)),
+            radius: showsCollapsed ? 0 : IslandShadow.contactRadius,
             x: 0,
-            y: showsCollapsed ? 2 : IslandShadow.contactY
+            y: showsCollapsed ? 0 : IslandShadow.contactY
         )
         .contentShape(shape)
         .modifier(
