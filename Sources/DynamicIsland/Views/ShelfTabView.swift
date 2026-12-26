@@ -185,106 +185,59 @@ public struct ShelfTabView: View {
         return "拖入文件即刻发送"
     }
 
-    // MARK: - Right Direct-Drop File Shelf & Batch Transfer Bar
+    // MARK: - Right Direct-Drop File Shelf & Batch Transfer Area (100% Top-Aligned with Left AirDrop Zone)
 
     private var stashedFilesDirectDropArea: some View {
-        let rowHeight: CGFloat = isNotched ? 42 : 36
+        let rowHeight: CGFloat = isNotched ? 44 : 38
         let rowSpacing: CGFloat = isNotched ? 6 : 5
         let isDropActive = uiState.isShelfDropTargeted
-        let trayShape = SquircleCardShape(cornerRadius: 15)
+        let trayShape = SquircleCardShape(cornerRadius: IslandRadius.dropZone)
 
-        return VStack(alignment: .leading, spacing: 7) {
-            // Top Header + Batch Multi-File Toolbar
-            HStack(spacing: 5) {
-                Text("文件暂存台")
-                    .font(IslandTypography.caption)
-                    .foregroundStyle(theme.textSecondary)
-
-                Text("\(shelf.count)")
-                    .font(IslandTypography.monoMicro)
-                    .foregroundStyle(theme.secondaryAccent)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 1.5)
-                    .background(
-                        CapsulePillShape()
-                            .fill(theme.surfaceTint)
-                            .overlay(
-                                CapsulePillShape()
-                                    .strokeBorder(theme.pillBorder, lineWidth: 0.6)
-                            )
-                    )
-                    .islandTabularNumbers()
-
-                // Quick "+" pick multiple files
-                Button {
-                    presentStashPicker()
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(theme.secondaryAccent)
-                        .frame(width: 20, height: 20)
-                        .background(
-                            Circle()
-                                .fill(IslandColors.obsidianElevated)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
-                                )
-                        )
-                }
-                .buttonStyle(IslandPressButtonStyle())
-                .help("选取多个文件添加到暂存台")
-
-                Spacer(minLength: 4)
-
-                if !shelf.isEmpty {
-                    let count = activeBatchItems.count
-
-                    // Multi-file Drag-Out Handle (native AppKit NSDraggingSession for ALL selected/stashed files at once!)
-                    MultiFileDragOutPill(
-                        urls: activeBatchURLs,
-                        label: hasSelection ? "拖出已选(\(count))" : "批量拖出(\(count))",
-                        isSnapshotMode: store.isSnapshotMode
-                    )
-                    .help("按住直接将这 \(count) 个文件一次性拖入微信、邮件或访达")
-
-                    // Batch Copy (all selected/stashed files in one ⌘V)
-                    Button {
-                        store.copyShelfItems(urls: activeBatchURLs)
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.system(size: 8.5, weight: .semibold))
-                            Text("复制")
-                                .font(.system(size: 9.5, weight: .medium))
+        return ZStack {
+            if shelf.isEmpty {
+                emptyDirectDropShelf(isDropActive: isDropActive)
+            } else {
+                VStack(spacing: 8) {
+                    if store.isSnapshotMode || shelf.items.count <= 3 {
+                        VStack(spacing: rowSpacing) {
+                            ForEach(shelf.items.prefix(3)) { item in
+                                shelfRow(item: item, rowHeight: rowHeight)
+                            }
                         }
-                        .foregroundStyle(theme.textSecondary)
-                        .padding(.horizontal, 7.5)
-                        .frame(height: 21)
-                        .background(
-                            CapsulePillShape()
-                                .fill(IslandColors.obsidianElevated)
-                                .overlay(
-                                    CapsulePillShape()
-                                        .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
-                                )
-                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    } else {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            VStack(spacing: rowSpacing) {
+                                ForEach(shelf.items) { item in
+                                    shelfRow(item: item, rowHeight: rowHeight)
+                                }
+                            }
+                            .padding(.bottom, 2)
+                        }
                     }
-                    .buttonStyle(IslandPressButtonStyle())
-                    .help("一次性复制这 \(count) 个文件（⌘V 批量粘贴）")
 
-                    // Clear all
-                    Button {
-                        withAnimation(IslandPhysics.microSpring) {
-                            uiState.selectedIDs.removeAll()
-                            shelf.clearAll()
-                        }
-                    } label: {
-                        Text("清空")
-                            .font(.system(size: 9.5, weight: .medium))
+                    // Bottom slim batch toolbar aligned flush with the bottom edge of the left AirDrop card
+                    let count = activeBatchItems.count
+                    HStack(spacing: 6) {
+                        MultiFileDragOutPill(
+                            urls: activeBatchURLs,
+                            label: hasSelection ? "拖出已选 (\(count))" : "批量拖出 (\(count))",
+                            isSnapshotMode: store.isSnapshotMode
+                        )
+                        .help("按住直接将这 \(count) 个文件一次性拖入微信、邮件或访达")
+
+                        Button {
+                            store.copyShelfItems(urls: activeBatchURLs)
+                        } label: {
+                            HStack(spacing: 3.5) {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 8.5, weight: .semibold))
+                                Text(hasSelection ? "复制已选" : "全部复制")
+                                    .font(.system(size: 9.5, weight: .medium))
+                            }
                             .foregroundStyle(theme.textSecondary)
-                            .padding(.horizontal, 7.5)
-                            .frame(height: 21)
+                            .padding(.horizontal, 8.5)
+                            .frame(height: 22)
                             .background(
                                 CapsulePillShape()
                                     .fill(IslandColors.obsidianElevated)
@@ -293,58 +246,60 @@ public struct ShelfTabView: View {
                                             .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
                                     )
                             )
-                    }
-                    .buttonStyle(IslandPressButtonStyle())
-                }
-            }
-            .frame(height: 22)
-
-            // Direct-drop file list or empty drop canvas
-            ZStack {
-                if shelf.isEmpty {
-                    emptyDirectDropShelf(isDropActive: isDropActive)
-                } else if store.isSnapshotMode || shelf.items.count <= 3 {
-                    VStack(spacing: rowSpacing) {
-                        ForEach(shelf.items.prefix(3)) { item in
-                            shelfRow(item: item, rowHeight: rowHeight)
                         }
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                } else {
-                    ScrollView(.vertical, showsIndicators: false) {
-                        VStack(spacing: rowSpacing) {
-                            ForEach(shelf.items) { item in
-                                shelfRow(item: item, rowHeight: rowHeight)
+                        .buttonStyle(IslandPressButtonStyle())
+                        .help("一次性复制这 \(count) 个文件（⌘V 批量粘贴）")
+
+                        Spacer(minLength: 4)
+
+                        Button {
+                            withAnimation(IslandPhysics.microSpring) {
+                                uiState.selectedIDs.removeAll()
+                                shelf.clearAll()
                             }
-                        }
-                        .padding(.bottom, 2)
-                    }
-                }
-
-                // Live visual feedback overlay when dragging files directly over a non-empty shelf
-                if isDropActive && !shelf.isEmpty {
-                    ZStack {
-                        trayShape.fill(Color(hex: 0x0A0509, opacity: 0.78))
-                        VStack(spacing: 5) {
-                            Image(systemName: "arrow.down.doc.fill")
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(theme.secondaryAccent)
-                            Text("松手加入文件暂存台")
-                                .font(IslandTypography.sectionTitle)
-                                .foregroundStyle(theme.textPrimary)
-                            Text("支持一次拖入多个文件")
-                                .font(IslandTypography.micro)
+                        } label: {
+                            Text("清空")
+                                .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(theme.textSecondary)
+                                .padding(.horizontal, 9)
+                                .frame(height: 22)
+                                .background(
+                                    CapsulePillShape()
+                                        .fill(IslandColors.obsidianElevated)
+                                        .overlay(
+                                            CapsulePillShape()
+                                                .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
+                                        )
+                                )
                         }
+                        .buttonStyle(IslandPressButtonStyle())
                     }
-                    .overlay(
-                        trayShape.stroke(theme.secondaryAccent.opacity(0.85), style: IslandStroke.dropZoneStyle)
-                    )
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
+                    .frame(height: 22)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Live visual feedback overlay when dragging files directly over a non-empty shelf
+            if isDropActive && !shelf.isEmpty {
+                ZStack {
+                    trayShape.fill(Color(hex: 0x0A0509, opacity: 0.78))
+                    VStack(spacing: 5) {
+                        Image(systemName: "arrow.down.doc.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(theme.secondaryAccent)
+                        Text("松手加入暂存")
+                            .font(IslandTypography.sectionTitle)
+                            .foregroundStyle(theme.textPrimary)
+                        Text("支持一次拖入多个文件")
+                            .font(IslandTypography.micro)
+                            .foregroundStyle(theme.textSecondary)
+                    }
+                }
+                .overlay(
+                    trayShape.stroke(theme.secondaryAccent.opacity(0.85), style: IslandStroke.dropZoneStyle)
+                )
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .modifier(
@@ -360,31 +315,33 @@ public struct ShelfTabView: View {
     }
 
     private func emptyDirectDropShelf(isDropActive: Bool) -> some View {
-        let shape = SquircleCardShape(cornerRadius: 15)
+        let shape = SquircleCardShape(cornerRadius: IslandRadius.dropZone)
         return Button {
             presentStashPicker()
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 ZStack {
                     Circle()
-                        .fill(theme.primaryAccent.opacity(isDropActive ? 0.28 : 0.13))
-                        .frame(width: 36, height: 36)
+                        .fill(theme.primaryAccent.opacity(isDropActive ? 0.28 : 0.14))
+                        .frame(width: 44, height: 44)
                         .overlay(
                             Circle()
-                                .strokeBorder(theme.secondaryAccent.opacity(isDropActive ? 0.65 : 0.28), lineWidth: 0.75)
+                                .strokeBorder(theme.secondaryAccent.opacity(isDropActive ? 0.65 : 0.30), lineWidth: 0.8)
                         )
                     Image(systemName: isDropActive ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(isDropActive ? theme.tertiaryAccent : theme.secondaryAccent)
                 }
 
-                Text(isDropActive ? "松手存入暂存台" : "直接将文件拖到这里暂存")
-                    .font(IslandTypography.sectionTitle)
-                    .foregroundStyle(theme.textPrimary)
+                VStack(spacing: 3) {
+                    Text(isDropActive ? "松手存入暂存" : "直接将文件拖到这里暂存")
+                        .font(IslandTypography.sectionTitle)
+                        .foregroundStyle(theme.textPrimary)
 
-                Text("支持一次拖入多个文件 · 或点击选取")
-                    .font(IslandTypography.micro)
-                    .foregroundStyle(theme.textSecondary)
+                    Text("支持一次拖入多个文件 · 或点击选取")
+                        .font(IslandTypography.micro)
+                        .foregroundStyle(theme.textSecondary)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
