@@ -637,6 +637,19 @@ public final class ShelfStore: ObservableObject {
         return item
     }
 
+    /// Writes multiple file URLs into the general pasteboard simultaneously so a single `⌘V` pastes all files.
+    @discardableResult
+    public func copyItemsToPasteboard(urls: [URL]) -> [URL] {
+        let validURLs = urls
+            .map(\.standardizedFileURL)
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !validURLs.isEmpty else { return [] }
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.writeObjects(validURLs.map { $0 as NSURL })
+        return validURLs
+    }
+
     /// Invokes native macOS AirDrop (`NSSharingService.Name.sendViaAirDrop`) for the given file URLs.
     @discardableResult
     public func sendViaAirDrop(urls: [URL]) -> Bool {

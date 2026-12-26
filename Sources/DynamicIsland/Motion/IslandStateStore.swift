@@ -492,6 +492,22 @@ public final class IslandStateStore: ObservableObject {
         )
     }
 
+    public func copyShelfItems(urls: [URL]) {
+        let copied = shelf.copyItemsToPasteboard(urls: urls)
+        guard !copied.isEmpty else { return }
+        let title = copied.count == 1 ? "已复制文件" : "已复制 \(copied.count) 个文件"
+        let subtitle = copied.count == 1 ? copied[0].lastPathComponent : "可直接 ⌘V 批量粘贴"
+        showHUD(
+            TransientHUDItem(
+                kind: .fileCopied,
+                title: title,
+                subtitle: subtitle,
+                symbolName: "doc.on.doc.fill",
+                duration: 1.8
+            )
+        )
+    }
+
     @discardableResult
     public func handleAirDropFiles(urls: [URL]) -> Bool {
         // Prevent the island from auto-expanding when the user moves their pointer away
