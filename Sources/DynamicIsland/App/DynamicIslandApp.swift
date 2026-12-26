@@ -321,6 +321,24 @@ enum SnapshotExporter {
                 )
                 store.isDraggingFile = true
                 return store
+            },
+            SnapshotSpec(filename: "09_horizontal_airdrop_hud.png") {
+                let airDropHUD = TransientHUDItem(
+                    kind: .airDrop,
+                    title: "已唤起隔空投送",
+                    subtitle: "Go语言学习手册.pdf",
+                    symbolName: "dot.radiowaves.left.and.right",
+                    accentHex: "#FF94BE",
+                    duration: 1.8
+                )
+                return IslandStateStore.makeSnapshotStore(
+                    mode: .collapsed,
+                    tab: .shelf,
+                    hud: airDropHUD,
+                    hasActiveMedia: false,
+                    isPlaying: false,
+                    timerRunning: false
+                )
             }
         ]
 

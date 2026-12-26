@@ -446,17 +446,17 @@ public final class IslandStateStore: ObservableObject {
         }
         guard !added.isEmpty else { return false }
 
-        let title = added.count == 1 ? "已暂存文件" : "已暂存 \(added.count) 个文件"
+        let title = added.count == 1 ? "已暂存文件" : "已暂存 \(added.count) 项"
         let subtitle = added.count == 1
-            ? "\(added[0].name) · \(added[0].formattedSize)"
-            : "已保存到文件暂存台，可随时拖出或复制"
+            ? added[0].name
+            : "已入暂存台"
         showHUD(
             TransientHUDItem(
                 kind: .fileStashed,
                 title: title,
                 subtitle: subtitle,
                 symbolName: "tray.and.arrow.down.fill",
-                duration: 2.0
+                duration: 1.8
             )
         )
         return true
@@ -468,9 +468,9 @@ public final class IslandStateStore: ObservableObject {
             TransientHUDItem(
                 kind: .fileCopied,
                 title: "已复制文件",
-                subtitle: "\(copied.name) · 可直接 ⌘V 粘贴",
+                subtitle: copied.name,
                 symbolName: "doc.on.doc.fill",
-                duration: 2.0
+                duration: 1.8
             )
         )
     }
@@ -496,10 +496,10 @@ public final class IslandStateStore: ObservableObject {
         let subtitle: String
         if launched {
             subtitle = validURLs.count == 1
-                ? "正在发送 \(validURLs[0].lastPathComponent)"
-                : "正在发送 \(validURLs.count) 个文件，请选择附近设备"
+                ? validURLs[0].lastPathComponent
+                : "共 \(validURLs.count) 个文件"
         } else {
-            subtitle = "请确认 Wi-Fi 与蓝牙已开启"
+            subtitle = "请开启 Wi-Fi 与蓝牙"
         }
         showHUD(
             TransientHUDItem(

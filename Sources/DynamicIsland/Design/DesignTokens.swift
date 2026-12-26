@@ -525,20 +525,21 @@ public enum IslandLayout {
             )
 
         case .transientHUD:
-            let ear: CGFloat = 14
-            let totalWidth = max(360, safeCamera + 155)
-            let belowNotchHeight: CGFloat = 56.5
-            let totalHeight = hNotch + belowNotchHeight
+            // Pure horizontal notch-height expansion (33.5pt flush with physical MacBook Air M5 notch):
+            // Expands symmetrically left & right of the 205pt camera void with ZERO downward drop over app windows!
+            let ear = hardwareNotchTopEarRadius
+            let wingSpan: CGFloat = 141.5
+            let totalWidth = safeCamera + wingSpan * 2 + ear * 2
             return IslandDimensions(
                 width: totalWidth,
-                height: totalHeight,
-                bottomCornerRadius: 22,
+                height: hNotch,
+                bottomCornerRadius: hardwareNotchBottomRadius,
                 topEarRadius: ear,
-                topPadding: hNotch + 4.5,
-                leadingPadding: ear + 12,
-                bottomPadding: 10,
-                trailingPadding: ear + 12,
-                topSafeInset: hNotch,
+                topPadding: 3,
+                leadingPadding: ear + 10,
+                bottomPadding: 3,
+                trailingPadding: ear + 10,
+                topSafeInset: 0,
                 cameraSafeWidth: safeCamera
             )
 

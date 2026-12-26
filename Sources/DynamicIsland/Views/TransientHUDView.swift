@@ -102,6 +102,8 @@ public struct TransientHUDView: View {
                 .onTapGesture {
                     onDismiss?()
                 }
+        } else if dimensions.hasHardwareNotch {
+            horizontalNotchHUD
         } else {
             content
                 .padding(dimensions.contentPadding)
@@ -114,6 +116,106 @@ public struct TransientHUDView: View {
                 .onTapGesture {
                     onDismiss?()
                 }
+        }
+    }
+
+    /// Pure horizontal notch-height split-wing notification (`508 × 33.5 pt` on MBA M5):
+    /// - Left wing: glowing icon badge + crisp title
+    /// - Center (`205pt`): pure `#000000` physical camera void
+    /// - Right wing: concise detail / filename / progress ring + luminous status dot
+    /// Zero vertical overhang below the menu bar!
+    private var horizontalNotchHUD: some View {
+        let ear = dimensions.topEarRadius
+        let safeCameraW = dimensions.cameraSafeWidth
+        let wingW = max(96, (dimensions.width - ear * 2 - safeCameraW) * 0.5)
+
+        return HStack(spacing: 0) {
+            // Left Wing: Icon + Title
+            HStack(spacing: 6.5) {
+                ZStack {
+                    Circle()
+                        .fill(accent.opacity(0.20))
+                        .frame(width: 20, height: 20)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(accent.opacity(0.46), lineWidth: 0.7)
+                        )
+
+                    Image(systemName: item.symbolName)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .shadow(color: accent.opacity(0.65), radius: 3.5, x: 0, y: 0)
+                }
+
+                Text(item.title)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .padding(.leading, 10)
+            .padding(.trailing, 4)
+            .frame(width: wingW, height: dimensions.height, alignment: .leading)
+
+            // Center Physical Camera Void (100% empty pure #000000)
+            Color.clear
+                .frame(width: safeCameraW, height: dimensions.height)
+
+            // Right Wing: Concise Subtitle / Filename + Progress Ring or Glowing Dot
+            HStack(spacing: 6) {
+                if let subtitle = item.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+
+                compactHorizontalAccessory
+            }
+            .padding(.leading, 4)
+            .padding(.trailing, 10)
+            .frame(width: wingW, height: dimensions.height, alignment: .trailing)
+        }
+        .padding(.horizontal, ear)
+        .frame(width: dimensions.width, height: dimensions.height, alignment: .center)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            onDismiss?()
+        }
+    }
+
+    @ViewBuilder
+    private var compactHorizontalAccessory: some View {
+        if let progress = item.progress {
+            ZStack {
+                Circle()
+                    .stroke(IslandColors.obsidianControlTrack, lineWidth: 2.0)
+                    .frame(width: 19, height: 19)
+
+                Circle()
+                    .trim(from: 0, to: max(0.05, progress))
+                    .stroke(
+                        LinearGradient(
+                            colors: [accent, theme.secondaryAccent],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .frame(width: 19, height: 19)
+
+                Text("\(Int((progress * 100).rounded()))")
+                    .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                    .foregroundStyle(theme.textPrimary)
+                    .islandTabularNumbers()
+            }
+        } else {
+            Circle()
+                .fill(accent)
+                .frame(width: 5.5, height: 5.5)
+                .shadow(color: accent.opacity(0.80), radius: 3.5, x: 0, y: 0)
         }
     }
 

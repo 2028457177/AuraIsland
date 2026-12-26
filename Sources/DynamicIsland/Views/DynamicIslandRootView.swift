@@ -99,14 +99,17 @@ public struct DynamicIslandRootView: View {
             liquidSkewX: liquidSkewX
         )
 
-        let activeSurfaceOpacity: Double = showsCollapsed ? 0.0 : 1.0
-        let collapsedRimOpacity: Double = (showsCollapsed && !isSilentNotchIdle) ? 0.72 : 0.0
-        let activeRimOpacity: Double = showsCollapsed ? 0.0 : (store.isHovering || isExpanded ? 0.94 : 0.76)
-        let auroraOpacity: Double = showsCollapsed
+        let isHorizontalNotchHUD = showsNotchHUD && store.notchMetrics.hasNotch
+        let isFlushNotchBar = showsCollapsed || isHorizontalNotchHUD
+
+        let activeSurfaceOpacity: Double = isFlushNotchBar ? 0.0 : 1.0
+        let collapsedRimOpacity: Double = ((showsCollapsed && !isSilentNotchIdle) || isHorizontalNotchHUD) ? 0.78 : 0.0
+        let activeRimOpacity: Double = isFlushNotchBar ? 0.0 : (store.isHovering || isExpanded ? 0.94 : 0.76)
+        let auroraOpacity: Double = isFlushNotchBar
             ? 0.0
             : (store.isDraggingFile ? 0.80 : (isExpanded ? 0.50 : (store.isHovering ? 0.56 : 0.36)))
-        let shimmerOpacity: Double = showsCollapsed ? 0.0 : (isExpanded ? 0.042 : 0.055)
-        let haloOpacity: Double = showsCollapsed
+        let shimmerOpacity: Double = isFlushNotchBar ? 0.0 : (isExpanded ? 0.042 : 0.055)
+        let haloOpacity: Double = isFlushNotchBar
             ? 0.0
             : (isExpanded ? 0.22 : (store.isDraggingFile ? 0.28 : 0.14))
 
@@ -221,7 +224,7 @@ public struct DynamicIslandRootView: View {
                 .allowsHitTesting(false)
         }
         // Permanent Midnight Rose ambient halo + crisp contact shadow
-        // Strictly zero shadow/halo when collapsed/closed; full lush floating depth when expanded.
+        // Strictly zero shadow/halo when flush with the notch (collapsed or horizontal notch HUD); full lush floating depth when expanded.
         .islandAmbientHalo(
             colors: store.effectiveGlowColors,
             radius: isExpanded ? 26 : 16,
@@ -229,10 +232,10 @@ public struct DynamicIslandRootView: View {
             yOffset: isExpanded ? 10 : 5
         )
         .shadow(
-            color: IslandShadow.contactColor.opacity(showsCollapsed ? 0.0 : 1.0),
-            radius: showsCollapsed ? 0 : IslandShadow.contactRadius,
+            color: IslandShadow.contactColor.opacity(isFlushNotchBar ? 0.0 : 1.0),
+            radius: isFlushNotchBar ? 0 : IslandShadow.contactRadius,
             x: 0,
-            y: showsCollapsed ? 0 : IslandShadow.contactY
+            y: isFlushNotchBar ? 0 : IslandShadow.contactY
         )
         .offset(x: shellOffsetX, y: 0)
         .contentShape(shape)
@@ -335,8 +338,8 @@ public struct DynamicIslandRootView: View {
                     onDismiss: { store.dismissHUD() }
                 )
                 .compositingGroup()
-                .scaleEffect(showsNotchHUD ? 1.0 : 0.90, anchor: .top)
-                .blur(radius: showsNotchHUD ? 0 : 5)
+                .scaleEffect(showsNotchHUD ? 1.0 : 0.95, anchor: .center)
+                .blur(radius: showsNotchHUD ? 0 : 4)
                 .opacity(showsNotchHUD ? 1 : 0)
                 .allowsHitTesting(showsNotchHUD)
                 .animation(
