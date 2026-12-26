@@ -93,7 +93,7 @@ public enum IslandMode: String, Sendable, Equatable, CaseIterable {
 
 public enum IslandTab: String, CaseIterable, Identifiable, Sendable, Equatable {
     case media
-    case timer
+    case todo
     case shelf
     case system
 
@@ -104,7 +104,7 @@ public enum IslandTab: String, CaseIterable, Identifiable, Sendable, Equatable {
     public var localizedTitle: String {
         switch self {
         case .media: return "音乐"
-        case .timer: return "专注"
+        case .todo: return "待办"
         case .shelf: return "暂存"
         case .system: return "系统"
         }
@@ -113,7 +113,7 @@ public enum IslandTab: String, CaseIterable, Identifiable, Sendable, Equatable {
     public var iconName: String {
         switch self {
         case .media: return "music.note"
-        case .timer: return "timer"
+        case .todo: return "checklist"
         case .shelf: return "tray.and.arrow.down.fill"
         case .system: return "cpu"
         }
@@ -123,7 +123,7 @@ public enum IslandTab: String, CaseIterable, Identifiable, Sendable, Equatable {
 public enum TransientHUDKind: String, Sendable, Equatable {
     case charging
     case lowBattery
-    case timerCompleted
+    case todoCompleted
     case fileStashed
     case fileCopied
     case airDrop
@@ -181,6 +181,7 @@ public final class IslandStateStore: ObservableObject {
     @Published public var isHovering: Bool = false
     @Published public var isPinned: Bool = false
     @Published public var isDraggingFile: Bool = false
+    @Published public var isEditingTodo: Bool = false
     /// When `false` (default), hovering the notch smoothly opens directly into `.expanded`.
     /// When `true`, hovering opens `.peek` first (two-stage hover).
     @Published public var hoverOpensPeekOnly: Bool {
@@ -196,7 +197,7 @@ public final class IslandStateStore: ObservableObject {
 
     public let media: MediaMonitor
     public let metrics: SystemMetricsService
-    public let timer: FocusTimerEngine
+    public let todo: TodoStore
     public let shelf: ShelfStore
     public let systemControl: SystemControlService
 
@@ -231,7 +232,7 @@ public final class IslandStateStore: ObservableObject {
 
         self.media = MediaMonitor(detectInstalledApps: !isSnapshotMode)
         self.metrics = SystemMetricsService()
-        self.timer = FocusTimerEngine(persistStats: !isSnapshotMode)
+        self.todo = TodoStore(persistToDefaults: !isSnapshotMode)
         self.shelf = ShelfStore(persistToDefaults: !isSnapshotMode)
         self.systemControl = SystemControlService()
 
@@ -268,12 +269,11 @@ public final class IslandStateStore: ObservableObject {
         .midnightRose
     }
 
-    /// Indicates whether collapsed mode has live activity (real playing media, active focus timer,
-    /// or real stashed files) that extends symmetrical wings around the physical camera notch.
+    /// Indicates whether collapsed mode has live activity (real playing media or real stashed files)
+    /// that extends symmetrical wings around the physical camera notch.
     /// When `false`, the collapsed island stays silently tucked flush with the physical notch.
     public var hasCollapsedActivity: Bool {
         (media.hasActiveTrack && media.isPlaying)
-            || timer.isActive
             || !shelf.items.isEmpty
     }
 
@@ -354,10 +354,13 @@ public final class IslandStateStore: ObservableObject {
     }
 
     public func collapse(force: Bool = false) {
-        if isPinned && !force {
+        if (isPinned || isEditingTodo) && !force {
             return
         }
         cancelHoverTasks()
+        if isEditingTodo {
+            isEditingTodo = false
+        }
         if force {
             suppressHoverUntilReentry(cooldown: 0.45)
         }
@@ -365,6 +368,17 @@ public final class IslandStateStore: ObservableObject {
         guard previous != .collapsed else { return }
         withAnimation(IslandPhysics.transitionAnimation(from: previous, to: .collapsed)) {
             mode = .collapsed
+        }
+    }
+
+    public func setEditingTodo(_ editing: Bool) {
+        guard isEditingTodo != editing else { return }
+        isEditingTodo = editing
+        if editing {
+            cancelHoverTasks()
+            if mode != .expanded {
+                expand(to: .todo)
+            }
         }
     }
 
@@ -377,6 +391,9 @@ public final class IslandStateStore: ObservableObject {
     }
 
     public func selectTab(_ tab: IslandTab) {
+        if tab != .todo && isEditingTodo {
+            isEditingTodo = false
+        }
         withAnimation(IslandPhysics.tabSwitchSpring) {
             activeTab = tab
             if mode != .expanded {
@@ -556,11 +573,11 @@ public final class IslandStateStore: ObservableObject {
             // Pointer genuinely left the island area — lift the post-action re-entry latch.
             requiresPointerExitBeforeHoverExpand = false
 
-            guard !isPinned && !isDraggingFile else { return }
+            guard !isPinned && !isDraggingFile && !isEditingTodo else { return }
             hoverExitTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 220_000_000)
                 guard !Task.isCancelled, let self else { return }
-                guard !self.isHovering && !self.isPinned && !self.isDraggingFile else { return }
+                guard !self.isHovering && !self.isPinned && !self.isDraggingFile && !self.isEditingTodo else { return }
                 if self.mode != .collapsed {
                     withAnimation(IslandPhysics.collapseSpring) {
                         self.mode = .collapsed
@@ -621,10 +638,10 @@ public final class IslandStateStore: ObservableObject {
         tab: IslandTab = .media,
         hud: TransientHUDItem? = nil,
         preloadSampleShelf: Bool = false,
+        preloadSampleTodos: Bool = false,
         notchMetrics: HardwareNotchMetrics = .macBookAirM5,
         hasActiveMedia: Bool = true,
         isPlaying: Bool = true,
-        timerRunning: Bool = true,
         keepAwakeEnabled: Bool = false
     ) -> IslandStateStore {
         let store = IslandStateStore(
@@ -671,13 +688,16 @@ public final class IslandStateStore: ObservableObject {
         }
 
         store.metrics.applySnapshotPreviewData()
-        store.timer.applySnapshotState(
-            preset: .deep,
-            remaining: timerRunning ? (18 * 60 + 24) : FocusTimerPreset.deep.duration,
-            state: timerRunning ? .running : .idle,
-            todaySessions: 2,
-            todayMinutes: 50
-        )
+        if preloadSampleTodos {
+            let now = Date()
+            store.todo.loadSnapshotItems([
+                TodoItem(title: "整理季度产品复盘演示文稿", isCompleted: false, priority: .high, createdAt: now.addingTimeInterval(-3600)),
+                TodoItem(title: "确认 MacBook 刘海交互细节", isCompleted: false, priority: .normal, createdAt: now.addingTimeInterval(-2400)),
+                TodoItem(title: "回复设计师视觉评审反馈", isCompleted: false, priority: .normal, createdAt: now.addingTimeInterval(-1800)),
+                TodoItem(title: "推送 AuraIsland 1.0 至 GitHub", isCompleted: true, priority: .high, createdAt: now.addingTimeInterval(-7200), completedAt: now.addingTimeInterval(-600)),
+                TodoItem(title: "整理本周工作周报", isCompleted: true, priority: .normal, createdAt: now.addingTimeInterval(-9000), completedAt: now.addingTimeInterval(-1200))
+            ])
+        }
         store.systemControl.applySnapshotState(
             volume: 72,
             isMuted: false,
@@ -731,7 +751,7 @@ public final class IslandStateStore: ObservableObject {
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
-        timer.objectWillChange
+        todo.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
@@ -745,17 +765,17 @@ public final class IslandStateStore: ObservableObject {
     }
 
     private func wireServiceCallbacks() {
-        timer.onTimerCompleted = { [weak self] preset in
+        todo.onAllTasksCompleted = { [weak self] count in
             guard let self else { return }
             self.showHUD(
                 TransientHUDItem(
-                    kind: .timerCompleted,
-                    title: "专注完成",
-                    subtitle: "已完成 \(preset.label)\(preset.title)",
+                    kind: .todoCompleted,
+                    title: "待办全部完成",
+                    subtitle: "已完成 \(count) 项",
                     symbolName: "checkmark.seal.fill",
                     accentHex: "#4ADE80",
                     progress: 1.0,
-                    duration: 4.0
+                    duration: 2.2
                 )
             )
         }

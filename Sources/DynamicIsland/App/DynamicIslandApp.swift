@@ -48,7 +48,6 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     private var toggleExpandItem = NSMenuItem()
     private var pinItem = NSMenuItem()
     private var keepAwakeItem = NSMenuItem()
-    private var timerSoundItem = NSMenuItem()
     private var hoverPeekOnlyItem = NSMenuItem()
     private var launchAtLoginItem = NSMenuItem()
 
@@ -126,14 +125,6 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
         menu.addItem(.separator())
 
-        timerSoundItem = NSMenuItem(
-            title: "专注结束提示音",
-            action: #selector(handleToggleTimerSound),
-            keyEquivalent: ""
-        )
-        timerSoundItem.target = self
-        menu.addItem(timerSoundItem)
-
         hoverPeekOnlyItem = NSMenuItem(
             title: "悬停仅轻预览",
             action: #selector(handleToggleHoverPeekOnly),
@@ -172,7 +163,6 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         toggleExpandItem.title = store.mode == .expanded ? "收起灵动岛 (⌥Space)" : "展开灵动岛 (⌥Space)"
         pinItem.state = store.isPinned ? .on : .off
         keepAwakeItem.state = store.systemControl.isKeepAwakeEnabled ? .on : .off
-        timerSoundItem.state = store.timer.soundEnabled ? .on : .off
         hoverPeekOnlyItem.state = store.hoverOpensPeekOnly ? .on : .off
         launchAtLoginItem.state = store.launchAtLoginEnabled ? .on : .off
     }
@@ -193,10 +183,6 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     @objc private func handleQuickScreenshot() {
         store?.systemControl.captureAreaToClipboard()
-    }
-
-    @objc private func handleToggleTimerSound() {
-        store?.timer.toggleSoundEnabled()
     }
 
     @objc private func handleToggleHoverPeekOnly() {
@@ -239,8 +225,7 @@ enum SnapshotExporter {
                     mode: .collapsed,
                     tab: .media,
                     hasActiveMedia: true,
-                    isPlaying: true,
-                    timerRunning: false
+                    isPlaying: true
                 )
             },
             SnapshotSpec(filename: "02_peek.png") {
@@ -248,8 +233,7 @@ enum SnapshotExporter {
                     mode: .peek,
                     tab: .media,
                     hasActiveMedia: true,
-                    isPlaying: true,
-                    timerRunning: false
+                    isPlaying: true
                 )
                 store.isHovering = true
                 return store
@@ -259,17 +243,16 @@ enum SnapshotExporter {
                     mode: .expanded,
                     tab: .media,
                     hasActiveMedia: true,
-                    isPlaying: true,
-                    timerRunning: false
+                    isPlaying: true
                 )
             },
-            SnapshotSpec(filename: "04_expanded_timer.png") {
+            SnapshotSpec(filename: "04_expanded_todo.png") {
                 IslandStateStore.makeSnapshotStore(
                     mode: .expanded,
-                    tab: .timer,
+                    tab: .todo,
+                    preloadSampleTodos: true,
                     hasActiveMedia: false,
-                    isPlaying: false,
-                    timerRunning: true
+                    isPlaying: false
                 )
             },
             SnapshotSpec(filename: "05_expanded_shelf.png") {
@@ -278,8 +261,7 @@ enum SnapshotExporter {
                     tab: .shelf,
                     preloadSampleShelf: true,
                     hasActiveMedia: false,
-                    isPlaying: false,
-                    timerRunning: false
+                    isPlaying: false
                 )
             },
             SnapshotSpec(filename: "06_expanded_system_controls.png") {
@@ -298,7 +280,6 @@ enum SnapshotExporter {
                     hud: chargingHUD,
                     hasActiveMedia: false,
                     isPlaying: false,
-                    timerRunning: false,
                     keepAwakeEnabled: true
                 )
             },
@@ -307,8 +288,7 @@ enum SnapshotExporter {
                     mode: .expanded,
                     tab: .media,
                     hasActiveMedia: false,
-                    isPlaying: false,
-                    timerRunning: false
+                    isPlaying: false
                 )
             },
             SnapshotSpec(filename: "08_drag_airdrop.png") {
@@ -316,8 +296,7 @@ enum SnapshotExporter {
                     mode: .collapsed,
                     tab: .shelf,
                     hasActiveMedia: false,
-                    isPlaying: false,
-                    timerRunning: false
+                    isPlaying: false
                 )
                 store.isDraggingFile = true
                 return store
@@ -336,8 +315,7 @@ enum SnapshotExporter {
                     tab: .shelf,
                     hud: airDropHUD,
                     hasActiveMedia: false,
-                    isPlaying: false,
-                    timerRunning: false
+                    isPlaying: false
                 )
             }
         ]

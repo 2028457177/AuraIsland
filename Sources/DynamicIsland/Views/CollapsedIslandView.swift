@@ -72,22 +72,6 @@ public struct CollapsedIslandView: View {
                 isPlaying: true,
                 showGloss: true
             )
-        } else if store.timer.isActive {
-            ZStack {
-                Circle()
-                    .fill(theme.primaryAccent.opacity(0.20))
-                    .frame(width: IslandLayout.collapsedArtworkSize, height: IslandLayout.collapsedArtworkSize)
-
-                Circle()
-                    .trim(from: 0, to: max(0.08, store.timer.remainingFraction))
-                    .stroke(theme.accentGradient, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: 17, height: 17)
-
-                Circle()
-                    .fill(theme.secondaryAccent)
-                    .frame(width: 4.5, height: 4.5)
-            }
         } else if !store.shelf.isEmpty {
             Image(systemName: "tray.full.fill")
                 .font(.system(size: 12, weight: .semibold))
@@ -105,13 +89,7 @@ public struct CollapsedIslandView: View {
 
     @ViewBuilder
     private var trailingWing: some View {
-        if store.timer.isRunning {
-            Text(store.timer.formattedRemaining)
-                .font(IslandTypography.monoMicro)
-                .foregroundStyle(theme.secondaryAccent)
-                .shadow(color: theme.primaryAccent.opacity(0.45), radius: 3, x: 0, y: 0)
-                .islandTabularNumbers()
-        } else if isMediaPlaying {
+        if isMediaPlaying {
             AudioVisualizerView(
                 isPlaying: true,
                 colors: theme.accentColors,
@@ -122,11 +100,6 @@ public struct CollapsedIslandView: View {
                 staticPhase: store.isSnapshotMode ? 2.35 : nil
             )
             .frame(width: 24, height: 15)
-        } else if store.timer.state == .paused {
-            Text(store.timer.formattedRemaining)
-                .font(IslandTypography.monoMicro)
-                .foregroundStyle(theme.textSecondary)
-                .islandTabularNumbers()
         } else if !store.shelf.isEmpty {
             Text("\(store.shelf.count)项")
                 .font(IslandTypography.monoMicro)

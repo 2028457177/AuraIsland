@@ -197,8 +197,11 @@ public final class AuraIslandPanel: NSPanel {
         frameRect
     }
 
-    /// Never steal key or main focus from the user's active application window.
-    public override var canBecomeKey: Bool { false }
+    /// Allow keyboard focus ONLY while actively typing inside the To-Do quick-add field;
+    /// stays `false` otherwise so AuraIsland never steals focus from active apps.
+    public var allowKeyFocus: Bool = false
+
+    public override var canBecomeKey: Bool { allowKeyFocus }
     public override var canBecomeMain: Bool { false }
 }
 
@@ -422,7 +425,7 @@ public final class IslandWindowController {
             width: visibleRect.width,
             height: visibleRect.height + 2
         )
-        let shouldCaptureMouse = store.isDraggingFile || isLocalDragActive || captureRect.contains(mouseLocation)
+        let shouldCaptureMouse = store.isDraggingFile || isLocalDragActive || store.isEditingTodo || captureRect.contains(mouseLocation)
         let shouldIgnore = !shouldCaptureMouse
         if panel.ignoresMouseEvents != shouldIgnore {
             panel.ignoresMouseEvents = shouldIgnore
@@ -548,14 +551,29 @@ public final class IslandWindowController {
             .store(in: &cancellables)
 
         store.media.$isPlaying
-            .combineLatest(store.media.$hasActiveTrack, store.timer.$state, store.shelf.$items)
-            .sink { [weak self] isPlaying, hasActiveTrack, timerState, shelfItems in
+            .combineLatest(store.media.$hasActiveTrack, store.shelf.$items)
+            .sink { [weak self] isPlaying, hasActiveTrack, shelfItems in
                 guard let self else { return }
                 let hasActivity = (hasActiveTrack && isPlaying)
-                    || (timerState == .running || timerState == .paused)
                     || !shelfItems.isEmpty
                 self.hostingView.interactiveSize = self.computeInteractiveSize(hasActivity: hasActivity)
                 self.updateMousePassthrough()
+            }
+            .store(in: &cancellables)
+
+        store.$isEditingTodo
+            .removeDuplicates()
+            .sink { [weak self] isEditing in
+                guard let self else { return }
+                self.panel.allowKeyFocus = isEditing
+                if isEditing {
+                    self.panel.ignoresMouseEvents = false
+                    NSApp.activate(ignoringOtherApps: true)
+                    self.panel.makeKeyAndOrderFront(nil)
+                } else {
+                    self.panel.resignKey()
+                    self.updateMousePassthrough()
+                }
             }
             .store(in: &cancellables)
     }
@@ -678,10 +696,15 @@ public final class IslandWindowController {
 
     private func handleOutsideClickIfNeeded() {
         let clickPoint = NSEvent.mouseLocation
+        let islandRect = strictVisibleIslandRect().insetBy(dx: -4, dy: -4)
+
+        if store.isEditingTodo && !islandRect.contains(clickPoint) {
+            store.setEditingTodo(false)
+        }
+
         updateMousePassthrough(for: clickPoint)
 
         guard store.mode != .collapsed, !store.isPinned else { return }
-        let islandRect = strictVisibleIslandRect().insetBy(dx: -4, dy: -4)
         if !islandRect.contains(clickPoint) {
             lastTrackedHoverInside = false
             store.collapse()

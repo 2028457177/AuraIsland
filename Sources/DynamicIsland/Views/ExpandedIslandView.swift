@@ -332,8 +332,8 @@ public struct ExpandedIslandView: View {
             case .media:
                 MediaTabView(store: store)
                     .transition(.islandContentBlur)
-            case .timer:
-                TimerTabView(store: store)
+            case .todo:
+                TodoTabView(store: store)
                     .transition(.islandContentBlur)
             case .shelf:
                 ShelfTabView(store: store)

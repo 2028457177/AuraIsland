@@ -719,247 +719,146 @@ public final class ShelfStore: ObservableObject {
     }
 }
 
-// MARK: - Focus Pomodoro Timer Engine (5 / 15 / 25 / 45m + Daily Stats + Native Sound)
+// MARK: - Persistent To-Do Store (待办清单)
 
-public enum FocusTimerPreset: Int, CaseIterable, Identifiable, Sendable {
-    case short = 5
-    case medium = 15
-    case deep = 25
-    case ultra = 45
+public enum TodoPriority: String, Codable, CaseIterable, Sendable, Equatable {
+    case normal
+    case high
 
-    public var id: Int { rawValue }
-    public var minutes: Int { rawValue }
-    public var duration: TimeInterval { TimeInterval(rawValue * 60) }
-    public var label: String { "\(rawValue) 分钟" }
-    public var compactLabel: String { "\(rawValue)m" }
-
-    public var title: String {
+    public var label: String {
         switch self {
-        case .short: return "快速专注"
-        case .medium: return "轻度心流"
-        case .deep: return "标准番茄"
-        case .ultra: return "深度沉浸"
+        case .normal: return "普通"
+        case .high: return "重要"
         }
     }
 }
 
-public enum FocusTimerState: String, Sendable, Equatable {
-    case idle
-    case running
-    case paused
-    case completed
+public struct TodoItem: Identifiable, Codable, Equatable, Sendable {
+    public let id: UUID
+    public var title: String
+    public var isCompleted: Bool
+    public var priority: TodoPriority
+    public let createdAt: Date
+    public var completedAt: Date?
+
+    public init(
+        id: UUID = UUID(),
+        title: String,
+        isCompleted: Bool = false,
+        priority: TodoPriority = .normal,
+        createdAt: Date = Date(),
+        completedAt: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.isCompleted = isCompleted
+        self.priority = priority
+        self.createdAt = createdAt
+        self.completedAt = completedAt
+    }
 }
 
 @MainActor
-public final class FocusTimerEngine: ObservableObject {
-    private static let statsDateKey = "com.auraisland.focus.statsDate"
-    private static let statsSessionsKey = "com.auraisland.focus.todaySessions"
-    private static let statsMinutesKey = "com.auraisland.focus.todayMinutes"
-    private static let soundEnabledKey = "com.auraisland.focus.soundEnabled"
+public final class TodoStore: ObservableObject {
+    private static let persistedItemsKey = "com.auraisland.todo.items.v1"
 
-    @Published public private(set) var selectedPreset: FocusTimerPreset = .deep
-    @Published public private(set) var totalDuration: TimeInterval = FocusTimerPreset.deep.duration
-    @Published public private(set) var remainingTime: TimeInterval = FocusTimerPreset.deep.duration
-    @Published public private(set) var state: FocusTimerState = .idle
-    @Published public private(set) var todayCompletedSessions: Int = 0
-    @Published public private(set) var todayFocusedMinutes: Int = 0
-    @Published public var soundEnabled: Bool {
-        didSet {
-            if persistStats {
-                UserDefaults.standard.set(soundEnabled, forKey: Self.soundEnabledKey)
+    @Published public private(set) var items: [TodoItem] = []
+
+    public var onAllTasksCompleted: ((Int) -> Void)?
+
+    private let persistToDefaults: Bool
+
+    public init(persistToDefaults: Bool = true) {
+        self.persistToDefaults = persistToDefaults
+        if persistToDefaults {
+            loadPersistedItems()
+        }
+    }
+
+    public var totalCount: Int { items.count }
+    public var pendingCount: Int { items.filter { !$0.isCompleted }.count }
+    public var completedCount: Int { items.filter(\.isCompleted).count }
+    public var highPriorityPendingCount: Int { items.filter { !$0.isCompleted && $0.priority == .high }.count }
+    public var isEmpty: Bool { items.isEmpty }
+
+    public var completionRatio: Double {
+        guard !items.isEmpty else { return 0 }
+        return Double(completedCount) / Double(items.count)
+    }
+
+    public var topPendingItem: TodoItem? {
+        sortedItems.first(where: { !$0.isCompleted })
+    }
+
+    /// Smart ordering: incomplete high-priority → incomplete normal → completed (most recent first).
+    public var sortedItems: [TodoItem] {
+        items.sorted { lhs, rhs in
+            if lhs.isCompleted != rhs.isCompleted {
+                return !lhs.isCompleted
             }
-        }
-    }
-
-    public var onTimerCompleted: ((FocusTimerPreset) -> Void)?
-
-    private let persistStats: Bool
-    private var timerTask: Task<Void, Never>?
-
-    public init(persistStats: Bool = true) {
-        self.persistStats = persistStats
-        if persistStats {
-            if UserDefaults.standard.object(forKey: Self.soundEnabledKey) != nil {
-                self.soundEnabled = UserDefaults.standard.bool(forKey: Self.soundEnabledKey)
-            } else {
-                self.soundEnabled = true
+            if !lhs.isCompleted && lhs.priority != rhs.priority {
+                return lhs.priority == .high
             }
-            loadTodayStats()
-        } else {
-            self.soundEnabled = true
+            return lhs.createdAt > rhs.createdAt
         }
     }
 
-    deinit {
-        timerTask?.cancel()
+    @discardableResult
+    public func addItem(title: String, priority: TodoPriority = .normal) -> TodoItem? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let newItem = TodoItem(title: trimmed, isCompleted: false, priority: priority)
+        items.insert(newItem, at: 0)
+        savePersistedItems()
+        return newItem
     }
 
-    public var completedSessions: Int { todayCompletedSessions }
+    public func toggleCompleted(id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        let wasAllDone = !items.isEmpty && pendingCount == 0
+        items[idx].isCompleted.toggle()
+        items[idx].completedAt = items[idx].isCompleted ? Date() : nil
+        savePersistedItems()
 
-    public var progress: Double {
-        guard totalDuration > 0 else { return 0 }
-        return min(1.0, max(0.0, 1.0 - (remainingTime / totalDuration)))
-    }
-
-    public var remainingFraction: Double {
-        1.0 - progress
-    }
-
-    public var isRunning: Bool {
-        state == .running
-    }
-
-    public var isActive: Bool {
-        state == .running || state == .paused
-    }
-
-    public var formattedRemaining: String {
-        let total = max(0, Int(remainingTime.rounded(.up)))
-        let mins = total / 60
-        let secs = total % 60
-        return String(format: "%02d:%02d", mins, secs)
-    }
-
-    public var todaySummaryText: String {
-        refreshDateRolloverIfNeeded()
-        if todayCompletedSessions <= 0 {
-            return "今日尚未完成专注"
-        }
-        return "今日 \(todayCompletedSessions) 次 · \(todayFocusedMinutes) 分钟"
-    }
-
-    public func toggleSoundEnabled() {
-        soundEnabled.toggle()
-    }
-
-    public func selectPreset(_ preset: FocusTimerPreset, autoStart: Bool = false) {
-        stopTicker()
-        selectedPreset = preset
-        totalDuration = preset.duration
-        remainingTime = preset.duration
-        state = .idle
-        if autoStart {
-            start()
+        if !wasAllDone && !items.isEmpty && pendingCount == 0 {
+            onAllTasksCompleted?(completedCount)
         }
     }
 
-    public func start() {
-        refreshDateRolloverIfNeeded()
-        if state == .completed || remainingTime <= 0 {
-            remainingTime = totalDuration
+    public func togglePriority(id: UUID) {
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].priority = (items[idx].priority == .high) ? .normal : .high
+        savePersistedItems()
+    }
+
+    public func removeItem(id: UUID) {
+        items.removeAll { $0.id == id }
+        savePersistedItems()
+    }
+
+    public func clearCompleted() {
+        items.removeAll { $0.isCompleted }
+        savePersistedItems()
+    }
+
+    /// Internal QA snapshot loader (never persisted or exposed to production UI).
+    internal func loadSnapshotItems(_ previewItems: [TodoItem]) {
+        items = previewItems
+    }
+
+    private func loadPersistedItems() {
+        guard let data = UserDefaults.standard.data(forKey: Self.persistedItemsKey) else {
+            return
         }
-        state = .running
-        startTicker()
-    }
-
-    public func pause() {
-        guard state == .running else { return }
-        stopTicker()
-        state = .paused
-    }
-
-    public func toggleStartPause() {
-        if state == .running {
-            pause()
-        } else {
-            start()
-        }
-    }
-
-    public func reset() {
-        stopTicker()
-        remainingTime = totalDuration
-        state = .idle
-    }
-
-    internal func applySnapshotState(
-        preset: FocusTimerPreset = .deep,
-        remaining: TimeInterval = 18 * 60 + 24,
-        state: FocusTimerState = .running,
-        todaySessions: Int = 2,
-        todayMinutes: Int = 50
-    ) {
-        stopTicker()
-        self.selectedPreset = preset
-        self.totalDuration = preset.duration
-        self.remainingTime = min(preset.duration, max(0, remaining))
-        self.state = state
-        self.todayCompletedSessions = todaySessions
-        self.todayFocusedMinutes = todayMinutes
-    }
-
-    private func startTicker() {
-        stopTicker()
-        timerTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 250_000_000)
-                guard !Task.isCancelled, let self else { break }
-                guard self.state == .running else { break }
-
-                let next = max(0, self.remainingTime - 0.25)
-                self.remainingTime = next
-
-                if next <= 0 {
-                    self.state = .completed
-                    self.recordCompletedSession(minutes: self.selectedPreset.minutes)
-                    self.stopTicker()
-                    if self.soundEnabled {
-                        NSSound(named: NSSound.Name("Glass"))?.play()
-                    }
-                    self.onTimerCompleted?(self.selectedPreset)
-                    break
-                }
-            }
+        if let decoded = try? JSONDecoder().decode([TodoItem].self, from: data) {
+            items = decoded
         }
     }
 
-    private func stopTicker() {
-        timerTask?.cancel()
-        timerTask = nil
-    }
-
-    private func recordCompletedSession(minutes: Int) {
-        refreshDateRolloverIfNeeded()
-        todayCompletedSessions += 1
-        todayFocusedMinutes += max(1, minutes)
-        saveTodayStats()
-    }
-
-    private func loadTodayStats() {
-        let today = Self.currentDateKey()
-        let savedDate = UserDefaults.standard.string(forKey: Self.statsDateKey)
-        if savedDate == today {
-            todayCompletedSessions = max(0, UserDefaults.standard.integer(forKey: Self.statsSessionsKey))
-            todayFocusedMinutes = max(0, UserDefaults.standard.integer(forKey: Self.statsMinutesKey))
-        } else {
-            todayCompletedSessions = 0
-            todayFocusedMinutes = 0
-            saveTodayStats()
+    private func savePersistedItems() {
+        guard persistToDefaults else { return }
+        if let encoded = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(encoded, forKey: Self.persistedItemsKey)
         }
-    }
-
-    private func refreshDateRolloverIfNeeded() {
-        guard persistStats else { return }
-        let today = Self.currentDateKey()
-        if UserDefaults.standard.string(forKey: Self.statsDateKey) != today {
-            todayCompletedSessions = 0
-            todayFocusedMinutes = 0
-            saveTodayStats()
-        }
-    }
-
-    private func saveTodayStats() {
-        guard persistStats else { return }
-        UserDefaults.standard.set(Self.currentDateKey(), forKey: Self.statsDateKey)
-        UserDefaults.standard.set(todayCompletedSessions, forKey: Self.statsSessionsKey)
-        UserDefaults.standard.set(todayFocusedMinutes, forKey: Self.statsMinutesKey)
-    }
-
-    private static func currentDateKey() -> String {
-        let components = Calendar.current.dateComponents([.year, .month, .day], from: Date())
-        let y = components.year ?? 2026
-        let m = components.month ?? 1
-        let d = components.day ?? 1
-        return String(format: "%04d-%02d-%02d", y, m, d)
     }
 }

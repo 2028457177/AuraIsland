@@ -8,9 +8,9 @@
 
 ## Visual Preview · 实景预览
 
-| 音乐控制舱 (Media) | 专注番茄钟 (Focus Timer) |
+| 音乐控制舱 (Media) | 待办清单 (To-Do) |
 | :---: | :---: |
-| ![Media](assets/screenshots/03_expanded_media.png) | ![Timer](assets/screenshots/04_expanded_timer.png) |
+| ![Media](assets/screenshots/03_expanded_media.png) | ![Todo](assets/screenshots/04_expanded_todo.png) |
 
 | 文件暂存台 (File Shelf) | 系统控制与快充 HUD (System & Controls) |
 | :---: | :---: |
@@ -35,7 +35,7 @@
 
 - **Daily-Driver Mac Utilities · 日常高频功能舱**
   - **Silent Idle & Real Media Sync（默认静音待机 & 真实媒体同步）**：无播放时隐形贴合刘海；支持 Apple Music / Spotify 真实专辑封面提取，兼容网易云音乐 / QQ 音乐与原生媒体键播控。
-  - **Focus Timer（专注番茄钟）**：`5 / 15 / 25 / 45 分钟` 预设、按日持久化专注统计、原生完成提示音开关，运行中于刘海右翼实时浮现粉色倒计时。
+  - **To-Do List（待办清单）**：内置玫瑰粉进度环、`全部 / 未完成` 筛选、单击即刻唤起输入法录入待办（仅输入时临时启用键盘焦点，不抢占其他窗口）、重要旗标置顶、`UserDefaults` 持久化与一键清已完成；全部完成时弹出横向等高庆祝通知。
   - **Drag-In & Drag-Out File Shelf（文件暂存台）**：支持真实文件拖入、重启持久化、系统图标/缩略图预览、直接拖出（`.onDrag`）到微信/邮件/访达、一键复制文件（`⌘V`）与访达定位。
   - **System HUD & Quick Controls（系统监控与快捷控制）**：实时电量环、CPU / 内存渐变曲线、原生 CoreAudio 零卡顿音量滑块与静音、IOKit 保持亮屏（防休眠）开关、自动收起灵动岛的区域快捷截屏，以及真实插拔电源 / 低电量自动 HUD。
   - **Desktop Integration（桌面级集成）**：全局快捷键 **`⌥ + Space`**（原生 Carbon 热键，免辅助功能权限）、常驻菜单栏图标（`LSUIElement = true`，不占 Dock）、`SMAppService` 开机自动启动。

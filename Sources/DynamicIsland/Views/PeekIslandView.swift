@@ -104,7 +104,7 @@ public struct PeekIslandView: View {
                     .font(IslandTypography.sectionTitle)
                     .foregroundStyle(theme.textPrimary)
                     .lineLimit(1)
-                Text("点击展开控制舱 · 专注 / 暂存 / 系统控制")
+                Text(store.todo.pendingCount > 0 ? "今日还有 \(store.todo.pendingCount) 项待办 · 点击展开" : "点击展开控制舱 · 待办 / 暂存 / 系统控制")
                     .font(IslandTypography.micro)
                     .foregroundStyle(theme.textSecondary)
                     .lineLimit(1)
@@ -153,11 +153,11 @@ public struct PeekIslandView: View {
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
 
-                    if store.timer.isRunning {
+                    if store.todo.pendingCount > 0 {
                         Text("·")
                             .font(IslandTypography.micro)
                             .foregroundStyle(theme.textTertiary)
-                        Text(store.timer.formattedRemaining)
+                        Text("待办 \(store.todo.pendingCount)")
                             .font(IslandTypography.monoMicro)
                             .foregroundStyle(theme.secondaryAccent)
                             .islandTabularNumbers()
