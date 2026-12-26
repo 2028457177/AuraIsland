@@ -1,0 +1,726 @@
+import AppKit
+import Carbon
+import Combine
+import SwiftUI
+
+// MARK: - Dynamic Hardware Notch Measurement
+
+public extension HardwareNotchMetrics {
+    /// Dynamically measures the active screen's real physical notch using AppKit's
+    /// `safeAreaInsets.top`, `auxiliaryTopLeftArea`, and `auxiliaryTopRightArea`.
+    @MainActor
+    static func measure(screen: NSScreen) -> HardwareNotchMetrics {
+        let safeTop = screen.safeAreaInsets.top
+        let menuBarH = max(24, screen.frame.maxY - screen.visibleFrame.maxY)
+
+        guard safeTop > 0 else {
+            return HardwareNotchMetrics(
+                width: 0,
+                height: 0,
+                menuBarHeight: menuBarH,
+                hasNotch: false,
+                cameraSafeWidth: 0
+            )
+        }
+
+        let measuredWidth: CGFloat
+        if let auxLeft = screen.auxiliaryTopLeftArea,
+           let auxRight = screen.auxiliaryTopRightArea {
+            let rawNotchWidth = screen.frame.width - auxLeft.width - auxRight.width
+            // Guard against unexpected scaling edge cases while preserving exact measurements (e.g. 185.0pt on MBA M5)
+            measuredWidth = (rawNotchWidth >= 100 && rawNotchWidth <= 360) ? rawNotchWidth : 185.0
+        } else {
+            measuredWidth = 185.0
+        }
+
+        return HardwareNotchMetrics(
+            width: measuredWidth,
+            height: safeTop,
+            menuBarHeight: max(menuBarH, safeTop),
+            hasNotch: true,
+            cameraSafeWidth: measuredWidth + 20.0
+        )
+    }
+}
+
+// MARK: - Carbon Global Hotkey (⌥ + Space, Zero Accessibility Permission Needed)
+
+private final class GlobalHotKeyRegistrar: @unchecked Sendable {
+    private static let hotKeySignature: OSType = 0x41555241 // 'AURA'
+    private static let hotKeyID: UInt32 = 1
+
+    private let lock = NSLock()
+    private var hotKeyRef: EventHotKeyRef?
+    private var eventHandlerRef: EventHandlerRef?
+    private let onTrigger: @MainActor @Sendable () -> Void
+
+    init(onTrigger: @escaping @MainActor @Sendable () -> Void) {
+        self.onTrigger = onTrigger
+    }
+
+    deinit {
+        unregister()
+    }
+
+    func registerOptionSpace() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard hotKeyRef == nil else { return }
+
+        var eventType = EventTypeSpec(
+            eventClass: OSType(kEventClassKeyboard),
+            eventKind: UInt32(kEventHotKeyPressed)
+        )
+
+        let selfPtr = Unmanaged.passUnretained(self).toOpaque()
+        let handlerStatus = InstallEventHandler(
+            GetApplicationEventTarget(),
+            { _, event, userData -> OSStatus in
+                guard let event, let userData else {
+                    return OSStatus(eventNotHandledErr)
+                }
+                var hotKeyID = EventHotKeyID()
+                let status = GetEventParameter(
+                    event,
+                    EventParamName(kEventParamDirectObject),
+                    EventParamType(typeEventHotKeyID),
+                    nil,
+                    MemoryLayout<EventHotKeyID>.size,
+                    nil,
+                    &hotKeyID
+                )
+                guard status == noErr,
+                      hotKeyID.signature == GlobalHotKeyRegistrar.hotKeySignature,
+                      hotKeyID.id == GlobalHotKeyRegistrar.hotKeyID
+                else {
+                    return OSStatus(eventNotHandledErr)
+                }
+
+                let registrar = Unmanaged<GlobalHotKeyRegistrar>.fromOpaque(userData).takeUnretainedValue()
+                registrar.fire()
+                return noErr
+            },
+            1,
+            &eventType,
+            selfPtr,
+            &eventHandlerRef
+        )
+
+        guard handlerStatus == noErr else { return }
+
+        let keyID = EventHotKeyID(signature: Self.hotKeySignature, id: Self.hotKeyID)
+        let registerStatus = RegisterEventHotKey(
+            UInt32(kVK_Space),
+            UInt32(optionKey),
+            keyID,
+            GetApplicationEventTarget(),
+            0,
+            &hotKeyRef
+        )
+
+        if registerStatus != noErr {
+            if let handler = eventHandlerRef {
+                RemoveEventHandler(handler)
+                eventHandlerRef = nil
+            }
+            hotKeyRef = nil
+        }
+    }
+
+    func unregister() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let ref = hotKeyRef {
+            UnregisterEventHotKey(ref)
+            hotKeyRef = nil
+        }
+        if let handler = eventHandlerRef {
+            RemoveEventHandler(handler)
+            eventHandlerRef = nil
+        }
+    }
+
+    private func fire() {
+        let callback = onTrigger
+        if Thread.isMainThread {
+            MainActor.assumeIsolated {
+                callback()
+            }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    callback()
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Borderless Floating Island Panel (True WindowServer Click-Through)
+
+public final class AuraIslandPanel: NSPanel {
+    public init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+
+        isFloatingPanel = true
+        // Sit reliably above the macOS menu bar and hardware notch boundary without covering system screen savers.
+        level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 5)
+        collectionBehavior = [
+            .canJoinAllSpaces,
+            .fullScreenAuxiliary,
+            .stationary,
+            .ignoresCycle
+        ]
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        isMovable = false
+        isMovableByWindowBackground = false
+        hidesOnDeactivate = false
+        // Default to true: WindowServer passes 100% of clicks through the transparent 680x372 canvas
+        // to underlying apps until the pointer enters the strictly visible island silhouette.
+        ignoresMouseEvents = true
+        acceptsMouseMovedEvents = true
+        animationBehavior = .none
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+    }
+
+    /// Critical AppKit override: prevents macOS from pushing the panel down below the menu bar (`visibleFrame.maxY`),
+    /// allowing the island's top edge to sit 100% flush with `screen.frame.maxY` and fuse seamlessly into the hardware notch.
+    public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
+
+    /// Never steal key or main focus from the user's active application window.
+    public override var canBecomeKey: Bool { false }
+    public override var canBecomeMain: Bool { false }
+}
+
+// MARK: - Precision Click-Through Hosting View
+
+public final class IslandHitTestHostingView<Content: View>: NSHostingView<Content> {
+    /// Active interactive silhouette size anchored at top-center of the hosting canvas.
+    public var interactiveSize: CGSize = IslandLayout.collapsed.size
+    /// Minimum notch footprint so hovering the physical camera notch always wakes the island.
+    public var minimumNotchSize: CGSize = .zero
+    /// Tight resting hit slop around the pill/notch for accurate hover entry without snagging nearby menu items.
+    public var hitSlop: CGFloat = 6
+
+    /// Strictly visible island rect in view coordinates (zero extra slop).
+    public var strictVisibleRect: NSRect {
+        let width = min(bounds.width, max(interactiveSize.width, minimumNotchSize.width))
+        let height = min(bounds.height, max(interactiveSize.height, minimumNotchSize.height))
+        let originX = (bounds.width - width) * 0.5
+        let originY = bounds.maxY - height
+        return NSRect(x: originX, y: originY, width: width, height: height)
+    }
+
+    public var activeHitRect: NSRect {
+        let targetW = max(interactiveSize.width, minimumNotchSize.width)
+        let targetH = max(interactiveSize.height, minimumNotchSize.height)
+        let width = min(bounds.width, targetW + hitSlop * 2)
+        let height = min(bounds.height, targetH + hitSlop)
+        let originX = (bounds.width - width) * 0.5
+        // AppKit coordinates are bottom-up, so the physical screen top edge is at bounds.maxY.
+        let originY = bounds.maxY - height
+        return NSRect(x: originX, y: originY, width: width, height: height)
+    }
+
+    public override func hitTest(_ point: NSPoint) -> NSView? {
+        guard strictVisibleRect.insetBy(dx: -2, dy: -2).contains(point) else {
+            return nil
+        }
+        return super.hitTest(point)
+    }
+
+    public override var isOpaque: Bool { false }
+}
+
+// MARK: - IslandWindowController
+
+@MainActor
+public final class IslandWindowController {
+    /// Default generous canvas size ensuring wider notch-adapted expanded island + floating HUD + drop shadow never clip.
+    public static let minimumNotchCanvasSize = IslandLayout.panelCanvasSize
+
+    public let panel: AuraIslandPanel
+    public let store: IslandStateStore
+    public let canvasSize: CGSize
+
+    private let hostingView: IslandHitTestHostingView<AnyView>
+    private var hotKeyRegistrar: GlobalHotKeyRegistrar?
+    private var cancellables: Set<AnyCancellable> = []
+    private var globalClickMonitor: Any?
+    private var localClickMonitor: Any?
+    private var globalMouseMoveMonitor: Any?
+    private var localMouseMoveMonitor: Any?
+    private var dragWakeMonitor: Any?
+    private var screenObserver: NSObjectProtocol?
+    private var spaceObserver: NSObjectProtocol?
+    private var lastTrackedHoverInside: Bool = false
+
+    // Cached drag pasteboard inspection to prevent per-pixel cross-process IPC storms
+    private var lastDragPasteboardChangeCount: Int?
+    private var lastDragContainsFiles: Bool = false
+
+    public init<Content: View>(
+        store: IslandStateStore,
+        canvasSize: CGSize? = nil,
+        @ViewBuilder rootView: () -> Content
+    ) {
+        self.store = store
+        let resolvedCanvas = canvasSize ?? CGSize(
+            width: max(IslandLayout.panelCanvasSize.width, Self.minimumNotchCanvasSize.width),
+            height: max(IslandLayout.panelCanvasSize.height, Self.minimumNotchCanvasSize.height)
+        )
+        self.canvasSize = resolvedCanvas
+
+        let initialRect = NSRect(origin: .zero, size: resolvedCanvas)
+        self.panel = AuraIslandPanel(contentRect: initialRect)
+        self.hostingView = IslandHitTestHostingView(rootView: AnyView(rootView()))
+        self.hostingView.frame = NSRect(origin: .zero, size: resolvedCanvas)
+        self.hostingView.autoresizingMask = [.width, .height]
+        self.hostingView.interactiveSize = computeInteractiveSize()
+        self.hostingView.minimumNotchSize = CGSize(
+            width: store.notchMetrics.width,
+            height: store.notchMetrics.height
+        )
+
+        self.panel.contentView = self.hostingView
+
+        positionPanelOnActiveScreen()
+        bindStoreGeometry()
+        installEventMonitors()
+        installDisplayObservers()
+        installGlobalHotKey()
+        updateMousePassthrough()
+    }
+
+    deinit {
+        if let globalClickMonitor {
+            NSEvent.removeMonitor(globalClickMonitor)
+        }
+        if let localClickMonitor {
+            NSEvent.removeMonitor(localClickMonitor)
+        }
+        if let globalMouseMoveMonitor {
+            NSEvent.removeMonitor(globalMouseMoveMonitor)
+        }
+        if let localMouseMoveMonitor {
+            NSEvent.removeMonitor(localMouseMoveMonitor)
+        }
+        if let dragWakeMonitor {
+            NSEvent.removeMonitor(dragWakeMonitor)
+        }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
+        }
+        if let spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+        }
+    }
+
+    // MARK: - Visibility & Positioning
+
+    public func show() {
+        positionPanelOnActiveScreen()
+        panel.orderFrontRegardless()
+        updateMousePassthrough()
+    }
+
+    public func hide() {
+        panel.ignoresMouseEvents = true
+        panel.orderOut(nil)
+    }
+
+    public func reposition() {
+        positionPanelOnActiveScreen()
+        updateMousePassthrough()
+    }
+
+    public func updateInteractiveSize(_ size: CGSize) {
+        hostingView.interactiveSize = size
+        updateMousePassthrough()
+    }
+
+    public func teardown() {
+        panel.ignoresMouseEvents = true
+        hotKeyRegistrar?.unregister()
+        hotKeyRegistrar = nil
+
+        if let monitor = globalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalClickMonitor = nil
+        }
+        if let monitor = localClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            localClickMonitor = nil
+        }
+        if let monitor = globalMouseMoveMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalMouseMoveMonitor = nil
+        }
+        if let monitor = localMouseMoveMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseMoveMonitor = nil
+        }
+        if let monitor = dragWakeMonitor {
+            NSEvent.removeMonitor(monitor)
+            dragWakeMonitor = nil
+        }
+        if let observer = screenObserver {
+            NotificationCenter.default.removeObserver(observer)
+            screenObserver = nil
+        }
+        if let observer = spaceObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            spaceObserver = nil
+        }
+        panel.orderOut(nil)
+    }
+
+    // MARK: - WindowServer Click-Through Management
+
+    /// Strictly visible obsidian island bounds in screen coordinates (no hysteresis padding).
+    private func strictVisibleIslandRect() -> NSRect {
+        let localRect = hostingView.strictVisibleRect
+        return NSRect(
+            x: panel.frame.origin.x + localRect.origin.x,
+            y: panel.frame.origin.y + localRect.origin.y,
+            width: localRect.width,
+            height: localRect.height
+        )
+    }
+
+    /// Toggles `panel.ignoresMouseEvents` instantaneously at the WindowServer level:
+    /// `false` ONLY when the pointer is strictly inside the visible island silhouette or dragging a file,
+    /// `true` immediately the instant the pointer leaves by 1px (never waiting for collapse debounce).
+    private func updateMousePassthrough(for mouseLocation: NSPoint = NSEvent.mouseLocation) {
+        let visibleRect = strictVisibleIslandRect()
+        let captureRect = NSRect(
+            x: visibleRect.origin.x,
+            y: visibleRect.origin.y,
+            width: visibleRect.width,
+            height: visibleRect.height + 2
+        )
+        let shouldCaptureMouse = store.isDraggingFile || captureRect.contains(mouseLocation)
+        let shouldIgnore = !shouldCaptureMouse
+        if panel.ignoresMouseEvents != shouldIgnore {
+            panel.ignoresMouseEvents = shouldIgnore
+        }
+    }
+
+    // MARK: - Active Screen Anchor (Physical Notch & External Display Compatible)
+
+    private func positionPanelOnActiveScreen() {
+        guard let screen = preferredScreen() else { return }
+
+        let measured = HardwareNotchMetrics.measure(screen: screen)
+        if store.notchMetrics != measured {
+            store.notchMetrics = measured
+        }
+        hostingView.minimumNotchSize = CGSize(width: measured.width, height: measured.height)
+        hostingView.interactiveSize = computeInteractiveSize()
+
+        // Flush-anchor the top edge of the panel to the exact physical top edge of the screen (`screen.frame.maxY`).
+        // `AuraIslandPanel.constrainFrameRect` ensures AppKit never pushes this frame down below the menu bar.
+        let originX = round(screen.frame.midX - canvasSize.width * 0.5)
+        let originY = screen.frame.maxY - canvasSize.height
+        let targetFrame = NSRect(x: originX, y: originY, width: canvasSize.width, height: canvasSize.height)
+
+        if panel.frame != targetFrame {
+            panel.setFrame(targetFrame, display: true)
+        }
+    }
+
+    private func preferredScreen() -> NSScreen? {
+        if let main = NSScreen.main {
+            return main
+        }
+        if let notched = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
+            return notched
+        }
+        return NSScreen.screens.first
+    }
+
+    private func activeIslandScreenRect() -> NSRect {
+        let localRect = hostingView.activeHitRect
+        return NSRect(
+            x: panel.frame.origin.x + localRect.origin.x,
+            y: panel.frame.origin.y + localRect.origin.y,
+            width: localRect.width,
+            height: localRect.height
+        )
+    }
+
+    // MARK: - Global HotKey (⌥ + Space)
+
+    private func installGlobalHotKey() {
+        let registrar = GlobalHotKeyRegistrar { [weak self] in
+            guard let self else { return }
+            self.store.toggleExpanded()
+            self.updateMousePassthrough()
+        }
+        registrar.registerOptionSpace()
+        self.hotKeyRegistrar = registrar
+    }
+
+    // MARK: - Store & Event Wiring
+
+    private func computeInteractiveSize(
+        mode: IslandMode? = nil,
+        hud: TransientHUDItem?? = nil,
+        isDragging: Bool? = nil,
+        metrics: HardwareNotchMetrics? = nil,
+        hasActivity: Bool? = nil
+    ) -> CGSize {
+        let resolvedMode = mode ?? store.mode
+        let resolvedHUD: TransientHUDItem? = hud ?? store.transientHUD
+        let resolvedDragging = isDragging ?? store.isDraggingFile
+        let resolvedMetrics = metrics ?? store.notchMetrics
+        let resolvedActivity = hasActivity ?? store.hasCollapsedActivity
+
+        let style: IslandPresentationStyle
+        if resolvedMode == .expanded {
+            style = .expanded
+        } else if resolvedDragging {
+            style = .dragHover
+        } else if resolvedHUD != nil && resolvedMode == .collapsed {
+            style = .transientHUD
+        } else {
+            switch resolvedMode {
+            case .collapsed:
+                style = resolvedActivity ? .collapsedActive : .collapsedIdle
+            case .peek:
+                style = .peek
+            case .expanded:
+                style = .expanded
+            }
+        }
+
+        var size = IslandLayout.dimensions(for: style, notch: resolvedMetrics).size
+        if resolvedMode == .expanded && resolvedHUD != nil {
+            size.height += 64
+        }
+        return size
+    }
+
+    private func bindStoreGeometry() {
+        store.$mode
+            .combineLatest(store.$transientHUD, store.$isDraggingFile, store.$notchMetrics)
+            .sink { [weak self] mode, hud, isDragging, metrics in
+                guard let self else { return }
+                // Synchronously lock interactiveSize to target mode dimensions using emitted willSet values
+                // so mid-animation hover tracking never drops out or lags behind by one transition.
+                self.hostingView.minimumNotchSize = CGSize(width: metrics.width, height: metrics.height)
+                self.hostingView.interactiveSize = self.computeInteractiveSize(
+                    mode: mode,
+                    hud: .some(hud),
+                    isDragging: isDragging,
+                    metrics: metrics
+                )
+                self.updateMousePassthrough()
+            }
+            .store(in: &cancellables)
+
+        store.media.$isPlaying
+            .combineLatest(store.media.$hasActiveTrack, store.timer.$state, store.shelf.$items)
+            .sink { [weak self] isPlaying, hasActiveTrack, timerState, shelfItems in
+                guard let self else { return }
+                let hasActivity = (hasActiveTrack && isPlaying)
+                    || (timerState == .running || timerState == .paused)
+                    || !shelfItems.isEmpty
+                self.hostingView.interactiveSize = self.computeInteractiveSize(hasActivity: hasActivity)
+                self.updateMousePassthrough()
+            }
+            .store(in: &cancellables)
+    }
+
+    @inline(__always)
+    private nonisolated static func runOnMainActor(_ work: @escaping @MainActor @Sendable () -> Void) {
+        if Thread.isMainThread {
+            MainActor.assumeIsolated(work)
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated(work)
+            }
+        }
+    }
+
+    private func installEventMonitors() {
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] _ in
+            Self.runOnMainActor {
+                self?.handleOutsideClickIfNeeded()
+            }
+        }
+
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown]
+        ) { [weak self] event in
+            Self.runOnMainActor {
+                self?.handleOutsideClickIfNeeded()
+            }
+            return event
+        }
+
+        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.mouseMoved]
+        ) { [weak self] _ in
+            Self.runOnMainActor {
+                self?.handlePointerHoverTracking()
+            }
+        }
+
+        localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved]
+        ) { [weak self] event in
+            Self.runOnMainActor {
+                self?.handlePointerHoverTracking()
+            }
+            return event
+        }
+
+        dragWakeMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDragged, .leftMouseUp]
+        ) { [weak self] event in
+            let isUp = event.type == .leftMouseUp
+            Self.runOnMainActor {
+                self?.handleGlobalDragEvent(isMouseUp: isUp)
+            }
+        }
+    }
+
+    private func handlePointerHoverTracking() {
+        let mouse = NSEvent.mouseLocation
+
+        // 1. Instant WindowServer passthrough check against strictly visible island rect (zero hysteresis delay).
+        updateMousePassthrough(for: mouse)
+
+        // 2. Smooth hover enter/exit tracking with asymmetric hysteresis to prevent edge chatter.
+        let baseRect = activeIslandScreenRect()
+        let isOpenOrHovering = lastTrackedHoverInside || store.mode != .collapsed
+        let horizontalPad: CGFloat = isOpenOrHovering ? 16 : 0
+        let bottomPad: CGFloat = isOpenOrHovering ? 16 : 0
+
+        let hoverRect = NSRect(
+            x: baseRect.origin.x - horizontalPad,
+            y: baseRect.origin.y - bottomPad,
+            width: baseRect.width + horizontalPad * 2,
+            height: baseRect.height + bottomPad + 4
+        )
+        let inside = hoverRect.contains(mouse)
+        if inside != lastTrackedHoverInside {
+            lastTrackedHoverInside = inside
+            store.handleHoverChanged(inside)
+        }
+    }
+
+    private func handleOutsideClickIfNeeded() {
+        let clickPoint = NSEvent.mouseLocation
+        updateMousePassthrough(for: clickPoint)
+
+        guard store.mode != .collapsed, !store.isPinned else { return }
+        let islandRect = strictVisibleIslandRect().insetBy(dx: -4, dy: -4)
+        if !islandRect.contains(clickPoint) {
+            lastTrackedHoverInside = false
+            store.collapse()
+            updateMousePassthrough(for: clickPoint)
+        }
+    }
+
+    private func handleGlobalDragEvent(isMouseUp: Bool) {
+        if isMouseUp {
+            lastDragPasteboardChangeCount = nil
+            lastDragContainsFiles = false
+            if store.isDraggingFile {
+                store.handleFileDragChanged(false)
+                updateMousePassthrough()
+            }
+            return
+        }
+
+        let mouse = NSEvent.mouseLocation
+        // Fast-path coordinate guard BEFORE touching NSPasteboard: zero IPC when dragging anywhere below the top 120pt strip!
+        let topStripThresholdY = panel.frame.maxY - 120
+        guard mouse.y >= topStripThresholdY else {
+            if store.isDraggingFile {
+                store.handleFileDragChanged(false)
+                updateMousePassthrough(for: mouse)
+            }
+            return
+        }
+
+        // Cache pasteboard inspection by changeCount so each drag session queries NSPasteboard at most once.
+        let pasteboard = NSPasteboard(name: .drag)
+        let currentChangeCount = pasteboard.changeCount
+        let hasFiles: Bool
+        if lastDragPasteboardChangeCount == currentChangeCount {
+            hasFiles = lastDragContainsFiles
+        } else {
+            hasFiles = pasteboard.canReadObject(
+                forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true]
+            )
+            lastDragPasteboardChangeCount = currentChangeCount
+            lastDragContainsFiles = hasFiles
+        }
+
+        guard hasFiles else {
+            if store.isDraggingFile {
+                store.handleFileDragChanged(false)
+                updateMousePassthrough(for: mouse)
+            }
+            return
+        }
+
+        let wakeWidth = max(420, store.notchMetrics.cameraSafeWidth + 220)
+        let wakeHeight = max(108, store.notchMetrics.height + 76)
+        let wakeZone = NSRect(
+            x: panel.frame.midX - wakeWidth * 0.5,
+            y: panel.frame.maxY - wakeHeight,
+            width: wakeWidth,
+            height: wakeHeight + 4
+        )
+        let insideWakeZone = wakeZone.contains(mouse)
+        if insideWakeZone && !store.isDraggingFile {
+            store.handleFileDragChanged(true)
+            updateMousePassthrough(for: mouse)
+        } else if !insideWakeZone && store.isDraggingFile {
+            store.handleFileDragChanged(false)
+            updateMousePassthrough(for: mouse)
+        }
+    }
+
+    private func installDisplayObservers() {
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Self.runOnMainActor { [weak self] in
+                self?.positionPanelOnActiveScreen()
+                self?.updateMousePassthrough()
+            }
+        }
+
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Self.runOnMainActor { [weak self] in
+                self?.positionPanelOnActiveScreen()
+                self?.panel.orderFrontRegardless()
+                self?.updateMousePassthrough()
+            }
+        }
+    }
+}

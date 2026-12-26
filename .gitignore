@@ -1,0 +1,17 @@
+# SwiftPM & Xcode build artifacts
+.build/
+.swiftpm/
+Packages/
+Package.resolved
+*.xcodeproj/
+*.xcworkspace/
+xcuserdata/
+
+# Packaged application output
+dist/
+
+# macOS system files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*

@@ -1,0 +1,776 @@
+import AppKit
+import Combine
+import Foundation
+import ServiceManagement
+import SwiftUI
+
+// MARK: - Hardware Notch Metrics
+
+/// Real physical display notch geometry measured from `NSScreen` (or injected deterministically for snapshots).
+public struct HardwareNotchMetrics: Equatable, Hashable, Sendable {
+    /// Physical notch width in points (e.g. `185.0` on MacBook Air M5 `Mac17,4`).
+    public let width: CGFloat
+    /// Physical notch height in points from screen top edge (e.g. `33.5` on MacBook Air M5).
+    public let height: CGFloat
+    /// System menu bar height in points (e.g. `34.0` on MacBook Air M5).
+    public let menuBarHeight: CGFloat
+    /// Whether the active display has a physical hardware camera notch.
+    public let hasNotch: Bool
+    /// Safe horizontal dead-zone width centered on the camera (`width + 20pt` when notched, `0` otherwise).
+    public let cameraSafeWidth: CGFloat
+
+    public init(
+        width: CGFloat,
+        height: CGFloat,
+        menuBarHeight: CGFloat,
+        hasNotch: Bool,
+        cameraSafeWidth: CGFloat? = nil
+    ) {
+        self.width = max(0, width)
+        self.height = max(0, height)
+        self.menuBarHeight = max(24, menuBarHeight)
+        self.hasNotch = hasNotch
+        if let cameraSafeWidth {
+            self.cameraSafeWidth = max(0, cameraSafeWidth)
+        } else {
+            self.cameraSafeWidth = hasNotch ? (max(0, width) + 20.0) : 0
+        }
+    }
+
+    /// Measured physical geometry of MacBook Air M5 (`Mac17,4`, 1710×1107 @2x Retina).
+    public static let macBookAirM5 = HardwareNotchMetrics(
+        width: 185.0,
+        height: 33.5,
+        menuBarHeight: 34.0,
+        hasNotch: true,
+        cameraSafeWidth: 205.0
+    )
+
+    /// Graceful fallback for external / non-notched displays.
+    public static let nonNotched = HardwareNotchMetrics(
+        width: 0,
+        height: 0,
+        menuBarHeight: 28.0,
+        hasNotch: false,
+        cameraSafeWidth: 0
+    )
+
+    /// Vertical safe top offset to clear the physical notch cleanly (`height` when notched, `0` otherwise).
+    public var topContentSafeOffset: CGFloat {
+        hasNotch ? height : 0
+    }
+}
+
+// MARK: - Native Launch At Login Service (SMAppService)
+
+public enum LaunchAtLoginService {
+    public static var isEnabled: Bool {
+        SMAppService.mainApp.status == .enabled
+    }
+
+    @discardableResult
+    public static func setEnabled(_ enabled: Bool) -> Bool {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+}
+
+// MARK: - Core Island State Types
+
+public enum IslandMode: String, Sendable, Equatable, CaseIterable {
+    case collapsed
+    case peek
+    case expanded
+}
+
+public enum IslandTab: String, CaseIterable, Identifiable, Sendable, Equatable {
+    case media
+    case timer
+    case shelf
+    case system
+
+    public var id: String { rawValue }
+
+    public var title: String { localizedTitle }
+
+    public var localizedTitle: String {
+        switch self {
+        case .media: return "音乐"
+        case .timer: return "专注"
+        case .shelf: return "暂存"
+        case .system: return "系统"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .media: return "music.note"
+        case .timer: return "timer"
+        case .shelf: return "tray.and.arrow.down.fill"
+        case .system: return "cpu"
+        }
+    }
+}
+
+public enum TransientHUDKind: String, Sendable, Equatable {
+    case charging
+    case lowBattery
+    case timerCompleted
+    case fileStashed
+    case fileCopied
+    case keepAwake
+    case screenshot
+    case volume
+    case info
+}
+
+public struct TransientHUDItem: Identifiable, Sendable, Equatable {
+    public let id: UUID
+    public let kind: TransientHUDKind
+    public let title: String
+    public let subtitle: String?
+    public let symbolName: String
+    public let accentHex: String?
+    public let progress: Double?
+    public let duration: TimeInterval
+
+    public init(
+        id: UUID = UUID(),
+        kind: TransientHUDKind,
+        title: String,
+        subtitle: String? = nil,
+        symbolName: String,
+        accentHex: String? = nil,
+        progress: Double? = nil,
+        duration: TimeInterval = 2.8
+    ) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+        self.subtitle = subtitle
+        self.symbolName = symbolName
+        self.accentHex = accentHex
+        self.progress = progress.map { min(1.0, max(0.0, $0)) }
+        self.duration = max(0.8, duration)
+    }
+
+    public var accentColor: Color? {
+        guard let accentHex else { return nil }
+        return ArtworkPalette.color(fromHex: accentHex)
+    }
+}
+
+// MARK: - IslandStateStore
+
+@MainActor
+public final class IslandStateStore: ObservableObject {
+    private static let hoverPeekOnlyDefaultsKey = "com.auraisland.hoverOpensPeekOnly"
+
+    @Published public var mode: IslandMode = .collapsed
+    @Published public var activeTab: IslandTab = .media
+    @Published public var transientHUD: TransientHUDItem? = nil
+    @Published public var isHovering: Bool = false
+    @Published public var isPinned: Bool = false
+    @Published public var isDraggingFile: Bool = false
+    /// When `false` (default), hovering the notch smoothly opens directly into `.expanded`.
+    /// When `true`, hovering opens `.peek` first (two-stage hover).
+    @Published public var hoverOpensPeekOnly: Bool {
+        didSet {
+            if !isSnapshotMode {
+                UserDefaults.standard.set(hoverOpensPeekOnly, forKey: Self.hoverPeekOnlyDefaultsKey)
+            }
+        }
+    }
+    @Published public private(set) var launchAtLoginEnabled: Bool
+    @Published public var notchMetrics: HardwareNotchMetrics
+    @Published public var isSnapshotMode: Bool = false
+
+    public let media: MediaMonitor
+    public let metrics: SystemMetricsService
+    public let timer: FocusTimerEngine
+    public let shelf: ShelfStore
+    public let systemControl: SystemControlService
+
+    private var cancellables: Set<AnyCancellable> = []
+    private var hoverEnterTask: Task<Void, Never>?
+    private var hoverExitTask: Task<Void, Never>?
+    private var hudDismissTask: Task<Void, Never>?
+
+    public init(
+        isSnapshotMode: Bool = false,
+        notchMetrics: HardwareNotchMetrics? = nil
+    ) {
+        self.isSnapshotMode = isSnapshotMode
+
+        if let notchMetrics {
+            self.notchMetrics = notchMetrics
+        } else if isSnapshotMode {
+            self.notchMetrics = .macBookAirM5
+        } else if let screen = NSScreen.main ?? NSScreen.screens.first {
+            self.notchMetrics = HardwareNotchMetrics.measure(screen: screen)
+        } else {
+            self.notchMetrics = .nonNotched
+        }
+
+        self.hoverOpensPeekOnly = isSnapshotMode
+            ? false
+            : UserDefaults.standard.bool(forKey: Self.hoverPeekOnlyDefaultsKey)
+
+        self.launchAtLoginEnabled = isSnapshotMode ? false : LaunchAtLoginService.isEnabled
+
+        self.media = MediaMonitor(detectInstalledApps: !isSnapshotMode)
+        self.metrics = SystemMetricsService()
+        self.timer = FocusTimerEngine(persistStats: !isSnapshotMode)
+        self.shelf = ShelfStore(persistToDefaults: !isSnapshotMode)
+        self.systemControl = SystemControlService()
+
+        bindChildObservables()
+        wireServiceCallbacks()
+    }
+
+    deinit {
+        hoverEnterTask?.cancel()
+        hoverExitTask?.cancel()
+        hudDismissTask?.cancel()
+    }
+
+    // MARK: - Computed Properties
+
+    public var screenHasNotch: Bool {
+        notchMetrics.hasNotch
+    }
+
+    public var menuBarHeight: CGFloat {
+        notchMetrics.menuBarHeight
+    }
+
+    /// Single flagship Midnight Rose brand theme.
+    public var currentTheme: IslandTheme {
+        .midnightRose
+    }
+
+    /// Indicates whether collapsed mode has live activity (real playing media, active focus timer,
+    /// or real stashed files) that extends symmetrical wings around the physical camera notch.
+    /// When `false`, the collapsed island stays silently tucked flush with the physical notch.
+    public var hasCollapsedActivity: Bool {
+        (media.hasActiveTrack && media.isPlaying)
+            || timer.isActive
+            || !shelf.items.isEmpty
+    }
+
+    /// Resolves the active presentation style combining mode, drag, HUD, and collapsed activity state.
+    public var presentationStyle: IslandPresentationStyle {
+        if mode == .expanded {
+            return .expanded
+        }
+        if isDraggingFile {
+            return .dragHover
+        }
+        if transientHUD != nil && mode == .collapsed {
+            return .transientHUD
+        }
+        switch mode {
+        case .collapsed:
+            return hasCollapsedActivity ? .collapsedActive : .collapsedIdle
+        case .peek:
+            return .peek
+        case .expanded:
+            return .expanded
+        }
+    }
+
+    public var currentDimensions: IslandDimensions {
+        IslandLayout.dimensions(for: presentationStyle, notch: notchMetrics)
+    }
+
+    public var effectiveGlowColors: [Color] {
+        currentTheme.accentColors
+    }
+
+    // MARK: - Lifecycle
+
+    public func startServices() {
+        guard !isSnapshotMode else { return }
+        media.startMonitoring()
+        metrics.startMonitoring(interval: 1.5)
+        systemControl.startMonitoring()
+        refreshLaunchAtLoginStatus()
+    }
+
+    public func stopServices() {
+        media.stopMonitoring()
+        metrics.stopMonitoring()
+        systemControl.cleanup()
+    }
+
+    // MARK: - Navigation & Mode Actions
+
+    public func expand(to tab: IslandTab? = nil) {
+        cancelHoverTasks()
+        let previous = mode
+        if let tab {
+            activeTab = tab
+        }
+        withAnimation(IslandPhysics.transitionAnimation(from: previous, to: .expanded)) {
+            mode = .expanded
+        }
+    }
+
+    public func peek() {
+        guard mode == .collapsed else { return }
+        withAnimation(IslandPhysics.peekSpring) {
+            mode = .peek
+        }
+    }
+
+    public func collapse(force: Bool = false) {
+        if isPinned && !force {
+            return
+        }
+        cancelHoverTasks()
+        let previous = mode
+        guard previous != .collapsed else { return }
+        withAnimation(IslandPhysics.transitionAnimation(from: previous, to: .collapsed)) {
+            mode = .collapsed
+        }
+    }
+
+    public func toggleExpanded() {
+        if mode == .expanded {
+            collapse(force: true)
+        } else {
+            expand()
+        }
+    }
+
+    public func selectTab(_ tab: IslandTab) {
+        withAnimation(IslandPhysics.tabSwitchSpring) {
+            activeTab = tab
+            if mode != .expanded {
+                mode = .expanded
+            }
+        }
+    }
+
+    public func togglePinned() {
+        withAnimation(IslandPhysics.microSpring) {
+            isPinned.toggle()
+            if isPinned && mode == .collapsed {
+                mode = .expanded
+            }
+        }
+    }
+
+    public func toggleHoverOpensPeekOnly() {
+        hoverOpensPeekOnly.toggle()
+    }
+
+    // MARK: - Launch At Login
+
+    public func refreshLaunchAtLoginStatus() {
+        guard !isSnapshotMode else { return }
+        launchAtLoginEnabled = LaunchAtLoginService.isEnabled
+    }
+
+    public func toggleLaunchAtLogin() {
+        let target = !launchAtLoginEnabled
+        let succeeded = LaunchAtLoginService.setEnabled(target)
+        refreshLaunchAtLoginStatus()
+        if succeeded {
+            showHUD(
+                TransientHUDItem(
+                    kind: .info,
+                    title: launchAtLoginEnabled ? "已开启开机自启" : "已关闭开机自启",
+                    subtitle: launchAtLoginEnabled ? "登录 macOS 时将自动运行 AuraIsland" : "下次开机不再自动启动",
+                    symbolName: launchAtLoginEnabled ? "checkmark.circle.fill" : "minus.circle.fill",
+                    duration: 2.2
+                )
+            )
+        } else {
+            showHUD(
+                TransientHUDItem(
+                    kind: .info,
+                    title: "请在系统设置中授权",
+                    subtitle: "前往「通用 → 登录项」开启开机自启",
+                    symbolName: "gearshape.fill",
+                    duration: 2.8
+                )
+            )
+        }
+    }
+
+    // MARK: - File Shelf Convenience Actions with Chinese HUDs
+
+    @discardableResult
+    public func handleFileDrop(urls: [URL]) -> Bool {
+        let added = shelf.addFiles(urls: urls)
+        withAnimation(IslandPhysics.expandSpring) {
+            isDraggingFile = false
+        }
+        guard !added.isEmpty else { return false }
+
+        let title = added.count == 1 ? "已暂存文件" : "已暂存 \(added.count) 个文件"
+        let subtitle = added.count == 1
+            ? "\(added[0].name) · \(added[0].formattedSize)"
+            : "已保存到文件暂存台，可随时拖出或复制"
+        showHUD(
+            TransientHUDItem(
+                kind: .fileStashed,
+                title: title,
+                subtitle: subtitle,
+                symbolName: "tray.and.arrow.down.fill",
+                duration: 2.6
+            )
+        )
+        return true
+    }
+
+    public func copyShelfItem(id: UUID) {
+        guard let copied = shelf.copyItemToPasteboard(id: id) else { return }
+        showHUD(
+            TransientHUDItem(
+                kind: .fileCopied,
+                title: "已复制文件",
+                subtitle: "\(copied.name) · 可直接 ⌘V 粘贴",
+                symbolName: "doc.on.doc.fill",
+                duration: 2.2
+            )
+        )
+    }
+
+    // MARK: - Hover & Drag Debounce Logic
+
+    public func handleHoverChanged(_ hovering: Bool) {
+        isHovering = hovering
+        cancelHoverTasks()
+
+        if hovering {
+            guard mode == .collapsed else { return }
+            let targetMode: IslandMode = hoverOpensPeekOnly ? .peek : .expanded
+            hoverEnterTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 35_000_000)
+                guard !Task.isCancelled, let self, self.isHovering else { return }
+                if self.mode == .collapsed {
+                    withAnimation(IslandPhysics.modeAnimation(for: targetMode)) {
+                        self.mode = targetMode
+                    }
+                }
+            }
+        } else {
+            guard !isPinned && !isDraggingFile else { return }
+            hoverExitTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                guard !Task.isCancelled, let self else { return }
+                guard !self.isHovering && !self.isPinned && !self.isDraggingFile else { return }
+                if self.mode != .collapsed {
+                    withAnimation(IslandPhysics.collapseSpring) {
+                        self.mode = .collapsed
+                    }
+                }
+            }
+        }
+    }
+
+    public func handleFileDragChanged(_ dragging: Bool) {
+        guard isDraggingFile != dragging else { return }
+        cancelHoverTasks()
+        withAnimation(dragging ? IslandPhysics.peekSpring : IslandPhysics.collapseSpring) {
+            isDraggingFile = dragging
+        }
+    }
+
+    // MARK: - Transient HUD Management
+
+    public func showHUD(_ item: TransientHUDItem, autoDismiss: Bool = true) {
+        hudDismissTask?.cancel()
+        hudDismissTask = nil
+
+        withAnimation(IslandPhysics.hudPopSpring) {
+            transientHUD = item
+        }
+
+        guard autoDismiss && !isSnapshotMode else { return }
+        let dismissID = item.id
+        let sleepNs = UInt64(item.duration * 1_000_000_000)
+
+        hudDismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: sleepNs)
+            guard !Task.isCancelled, let self else { return }
+            if self.transientHUD?.id == dismissID {
+                withAnimation(IslandPhysics.collapseSpring) {
+                    self.transientHUD = nil
+                }
+            }
+        }
+    }
+
+    public func dismissHUD() {
+        hudDismissTask?.cancel()
+        hudDismissTask = nil
+        withAnimation(IslandPhysics.collapseSpring) {
+            transientHUD = nil
+        }
+    }
+
+    // MARK: - Internal QA Snapshot Factory (For `--snapshot-dir` Only)
+
+    public static func makeSnapshotStore(
+        mode: IslandMode,
+        tab: IslandTab = .media,
+        hud: TransientHUDItem? = nil,
+        preloadSampleShelf: Bool = false,
+        notchMetrics: HardwareNotchMetrics = .macBookAirM5,
+        hasActiveMedia: Bool = true,
+        isPlaying: Bool = true,
+        timerRunning: Bool = true,
+        keepAwakeEnabled: Bool = false
+    ) -> IslandStateStore {
+        let store = IslandStateStore(
+            isSnapshotMode: true,
+            notchMetrics: notchMetrics
+        )
+        store.mode = mode
+        store.activeTab = tab
+        store.transientHUD = hud
+
+        let detectedApps = MediaMonitor.detectInstalledMusicApps()
+        let fallbackApps: [InstalledMusicApp] = detectedApps.isEmpty
+            ? [
+                InstalledMusicApp(source: .appleMusic, appURL: URL(fileURLWithPath: "/System/Applications/Music.app")),
+                InstalledMusicApp(source: .spotify, appURL: URL(fileURLWithPath: "/Applications/Spotify.app"))
+            ]
+            : detectedApps
+
+        if hasActiveMedia {
+            let previewTrack = MediaTrack(
+                id: "snapshot-apple-music",
+                title: "夜色玫瑰",
+                artist: "陈婧霏",
+                album: "猩红",
+                duration: 246,
+                source: .appleMusic,
+                palette: .midnightRoseDefault,
+                artworkData: nil,
+                bpmHint: 102
+            )
+            store.media.applySnapshotTrack(
+                previewTrack,
+                elapsed: 98,
+                isPlaying: isPlaying,
+                installedApps: fallbackApps
+            )
+        } else {
+            store.media.applySnapshotTrack(
+                nil,
+                elapsed: 0,
+                isPlaying: false,
+                installedApps: fallbackApps
+            )
+        }
+
+        store.metrics.applySnapshotPreviewData()
+        store.timer.applySnapshotState(
+            preset: .deep,
+            remaining: timerRunning ? (18 * 60 + 24) : FocusTimerPreset.deep.duration,
+            state: timerRunning ? .running : .idle,
+            todaySessions: 2,
+            todayMinutes: 50
+        )
+        store.systemControl.applySnapshotState(
+            volume: 72,
+            isMuted: false,
+            isKeepAwakeEnabled: keepAwakeEnabled
+        )
+
+        if preloadSampleShelf {
+            let now = Date()
+            store.shelf.loadSnapshotItems([
+                ShelfFileItem(
+                    url: URL(fileURLWithPath: "/Users/Shared/产品方案_v1.0.pdf"),
+                    name: "产品方案_v1.0.pdf",
+                    fileExtension: "pdf",
+                    byteSize: 2_480_120,
+                    symbolName: "doc.richtext.fill",
+                    category: .document,
+                    addedAt: now.addingTimeInterval(-120)
+                ),
+                ShelfFileItem(
+                    url: URL(fileURLWithPath: "/Users/Shared/视觉稿_4K.png"),
+                    name: "视觉稿_4K.png",
+                    fileExtension: "png",
+                    byteSize: 6_842_000,
+                    symbolName: "photo.fill",
+                    category: .image,
+                    addedAt: now.addingTimeInterval(-420)
+                ),
+                ShelfFileItem(
+                    url: URL(fileURLWithPath: "/Users/Shared/季度复盘.key"),
+                    name: "季度复盘.key",
+                    fileExtension: "key",
+                    byteSize: 14_320_000,
+                    symbolName: "doc.text.fill",
+                    category: .document,
+                    addedAt: now.addingTimeInterval(-900)
+                )
+            ])
+        }
+
+        return store
+    }
+
+    // MARK: - Internal Wiring
+
+    private func bindChildObservables() {
+        media.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        metrics.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        timer.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        shelf.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+
+        systemControl.objectWillChange
+            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .store(in: &cancellables)
+    }
+
+    private func wireServiceCallbacks() {
+        timer.onTimerCompleted = { [weak self] preset in
+            guard let self else { return }
+            self.showHUD(
+                TransientHUDItem(
+                    kind: .timerCompleted,
+                    title: "专注完成",
+                    subtitle: "已完成 \(preset.label)\(preset.title)",
+                    symbolName: "checkmark.seal.fill",
+                    accentHex: "#4ADE80",
+                    progress: 1.0,
+                    duration: 4.0
+                )
+            )
+        }
+
+        metrics.onPowerEvent = { [weak self] event, battery in
+            guard let self else { return }
+            switch event {
+            case .pluggedIn(let pct):
+                self.showHUD(
+                    TransientHUDItem(
+                        kind: .charging,
+                        title: battery.isCharging ? "正在快充" : "已连接电源",
+                        subtitle: "\(pct)% · \(battery.statusDescription)",
+                        symbolName: "bolt.fill",
+                        accentHex: "#4ADE80",
+                        progress: battery.fraction,
+                        duration: 3.0
+                    )
+                )
+            case .unplugged(let pct):
+                self.showHUD(
+                    TransientHUDItem(
+                        kind: .charging,
+                        title: "已切换电池供电",
+                        subtitle: "当前电量 \(pct)%",
+                        symbolName: "battery.75",
+                        accentHex: "#FBBF24",
+                        progress: battery.fraction,
+                        duration: 2.6
+                    )
+                )
+            case .fullyCharged:
+                self.showHUD(
+                    TransientHUDItem(
+                        kind: .charging,
+                        title: "电量已充满",
+                        subtitle: "100% · 电源保护中",
+                        symbolName: "battery.100.bolt",
+                        accentHex: "#4ADE80",
+                        progress: 1.0,
+                        duration: 3.2
+                    )
+                )
+            case .lowBattery(let pct):
+                self.showHUD(
+                    TransientHUDItem(
+                        kind: .lowBattery,
+                        title: "低电量提醒",
+                        subtitle: "剩余 \(pct)% · 建议及时充电",
+                        symbolName: "battery.25",
+                        accentHex: "#FB7185",
+                        progress: battery.fraction,
+                        duration: 4.0
+                    )
+                )
+            }
+        }
+
+        systemControl.onKeepAwakeChanged = { [weak self] enabled in
+            guard let self else { return }
+            self.showHUD(
+                TransientHUDItem(
+                    kind: .keepAwake,
+                    title: enabled ? "已开启保持亮屏" : "已关闭保持亮屏",
+                    subtitle: enabled ? "系统将阻止自动休眠熄屏" : "已恢复系统默认睡眠策略",
+                    symbolName: enabled ? "cup.and.saucer.fill" : "moon.zzz.fill",
+                    accentHex: enabled ? "#FF5E99" : nil,
+                    duration: 2.4
+                )
+            )
+        }
+
+        systemControl.onMuteChanged = { [weak self] muted, volume in
+            guard let self else { return }
+            self.showHUD(
+                TransientHUDItem(
+                    kind: .volume,
+                    title: muted ? "系统已静音" : "已恢复音量",
+                    subtitle: muted ? "音频输出已静音" : "当前音量 \(volume)%",
+                    symbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                    progress: muted ? 0 : Double(volume) / 100.0,
+                    duration: 1.8
+                )
+            )
+        }
+
+        systemControl.onRequestCollapseBeforeCapture = { [weak self] in
+            self?.collapse(force: true)
+        }
+
+        systemControl.onScreenshotCompleted = { [weak self] in
+            guard let self else { return }
+            self.showHUD(
+                TransientHUDItem(
+                    kind: .screenshot,
+                    title: "截屏已复制",
+                    subtitle: "区域截图已保存到剪贴板",
+                    symbolName: "camera.viewfinder",
+                    accentHex: "#FF94BE",
+                    duration: 2.6
+                )
+            )
+        }
+    }
+
+    private func cancelHoverTasks() {
+        hoverEnterTask?.cancel()
+        hoverEnterTask = nil
+        hoverExitTask?.cancel()
+        hoverExitTask = nil
+    }
+}
