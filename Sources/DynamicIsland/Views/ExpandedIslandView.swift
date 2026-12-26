@@ -192,22 +192,40 @@ public struct ExpandedIslandView: View {
 
     /// Live right-wing micro-status capsule:
     /// - Shows rose-glowing `常亮中` when Keep Awake is active (tap toggles off)
-    /// - Otherwise shows real-time battery `%` with charging bolt (tap jumps to System tab)
-    /// - Falls back to crisp tabular time on desktop Macs without battery
+    /// Top-right live status pill:
+    /// - When a transient notification fires while expanded (e.g. "已复制 2 个文件" / "正在快充"),
+    ///   morphs inline inside the top-right wing — ZERO downward overflow below the island!
+    /// - Otherwise shows Keep Awake badge, real-time battery `%`, or crisp tabular clock.
     @ViewBuilder
     private var liveStatusPill: some View {
+        let activeHUD = store.transientHUD
         let keepAwake = store.systemControl.isKeepAwakeEnabled
         let battery = store.metrics.current.battery
 
         Button {
-            if keepAwake {
+            if activeHUD != nil {
+                store.dismissHUD()
+            } else if keepAwake {
                 store.systemControl.toggleKeepAwake()
             } else {
                 store.selectTab(.system)
             }
         } label: {
             Group {
-                if keepAwake {
+                if let hud = activeHUD {
+                    let accent = hud.accentColor ?? theme.secondaryAccent
+                    HStack(spacing: 4.5) {
+                        Image(systemName: hud.symbolName)
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(accent)
+                        Text(hud.title)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(theme.textPrimary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                } else if keepAwake {
                     HStack(spacing: 4.5) {
                         Image(systemName: "cup.and.saucer.fill")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -242,10 +260,11 @@ public struct ExpandedIslandView: View {
                 }
             }
             .padding(.horizontal, IslandControlTokens.statusPillHorizontalPadding)
-            .islandStatusPillSurface(isEmphasized: keepAwake)
+            .islandStatusPillSurface(isEmphasized: activeHUD != nil || keepAwake)
+            .animation(IslandPhysics.hudPopSpring, value: activeHUD?.id)
         }
         .buttonStyle(IslandPressButtonStyle())
-        .help(keepAwake ? "点击关闭保持亮屏" : "查看系统监控与快捷控制")
+        .help(activeHUD != nil ? "点击关闭提示" : (keepAwake ? "点击关闭保持亮屏" : "查看系统监控与快捷控制"))
     }
 
     // MARK: - Classic Non-Notch Layout (`520 × 228 pt`)

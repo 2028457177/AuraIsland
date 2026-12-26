@@ -520,11 +520,7 @@ public final class IslandWindowController {
             }
         }
 
-        var size = IslandLayout.dimensions(for: style, notch: resolvedMetrics).size
-        if resolvedMode == .expanded && resolvedHUD != nil {
-            size.height += 64
-        }
-        return size
+        return IslandLayout.dimensions(for: style, notch: resolvedMetrics).size
     }
 
     private func bindStoreGeometry() {

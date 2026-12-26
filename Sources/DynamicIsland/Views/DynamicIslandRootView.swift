@@ -29,23 +29,11 @@ public struct DynamicIslandRootView: View {
     private var showsNotchHUD: Bool { store.transientHUD != nil && store.mode == .collapsed && !showsDragBanner }
     private var showsPeek: Bool { store.mode == .peek && !showsDragBanner }
     private var showsCollapsed: Bool { store.mode == .collapsed && !showsDragBanner && !showsNotchHUD }
-    private var showsFloatingHUD: Bool { store.transientHUD != nil && isExpanded }
     private var isSilentNotchIdle: Bool { showsCollapsed && store.notchMetrics.hasNotch && !store.hasCollapsedActivity }
 
     public var body: some View {
-        let islandStack = VStack(spacing: 10) {
-            islandBody
-            if showsFloatingHUD, let hud = store.transientHUD {
-                TransientHUDView(
-                    item: hud,
-                    theme: theme,
-                    isFloatingPill: true,
-                    onDismiss: { store.dismissHUD() }
-                )
-                .transition(.islandHUDPop)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        let islandStack = islandBody
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
         if usePanelCanvasFrame {
             let canvasW = max(IslandLayout.panelCanvasSize.width, IslandWindowController.minimumNotchCanvasSize.width)
