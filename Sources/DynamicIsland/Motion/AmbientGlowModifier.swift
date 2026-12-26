@@ -46,7 +46,7 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
 
     @ViewBuilder
     private func strokeLayer(angleDegrees: Double) -> some View {
-        let baseColors: [Color] = colors.isEmpty ? IslandTheme.midnightRose.swatchColors : colors
+        let baseColors: [Color] = colors.isEmpty ? IslandTheme.defaultTheme.swatchColors : colors
         let rimStops: [Color] = [
             Color.white.opacity(0.28),
             baseColors[0].opacity(0.75),
@@ -168,8 +168,8 @@ public struct AmbientHaloModifier: ViewModifier {
     }
 
     public func body(content: Content) -> some View {
-        let primary = colors.first ?? IslandTheme.midnightRose.primaryAccent
-        let secondary = colors.count > 1 ? colors[1] : IslandTheme.midnightRose.secondaryAccent
+        let primary = colors.first ?? IslandTheme.defaultTheme.primaryAccent
+        let secondary = colors.count > 1 ? colors[1] : IslandTheme.defaultTheme.secondaryAccent
         let normalizedVisibility = min(1.0, max(0.0, opacity / 0.22))
 
         content

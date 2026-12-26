@@ -174,6 +174,7 @@ public struct TransientHUDItem: Identifiable, Sendable, Equatable {
 @MainActor
 public final class IslandStateStore: ObservableObject {
     private static let hoverPeekOnlyDefaultsKey = "com.auraisland.hoverOpensPeekOnly"
+    private static let selectedThemeDefaultsKey = "com.auraisland.selectedTheme"
 
     @Published public var mode: IslandMode = .collapsed
     @Published public var activeTab: IslandTab = .media
@@ -182,6 +183,14 @@ public final class IslandStateStore: ObservableObject {
     @Published public var isPinned: Bool = false
     @Published public var isDraggingFile: Bool = false
     @Published public var isEditingTodo: Bool = false
+    @Published public var isThemePickerOpen: Bool = false
+    @Published public var currentTheme: IslandTheme {
+        didSet {
+            if !isSnapshotMode {
+                UserDefaults.standard.set(currentTheme.rawValue, forKey: Self.selectedThemeDefaultsKey)
+            }
+        }
+    }
     /// When `false` (default), hovering the notch smoothly opens directly into `.expanded`.
     /// When `true`, hovering opens `.peek` first (two-stage hover).
     @Published public var hoverOpensPeekOnly: Bool {
@@ -228,6 +237,15 @@ public final class IslandStateStore: ObservableObject {
             ? false
             : UserDefaults.standard.bool(forKey: Self.hoverPeekOnlyDefaultsKey)
 
+        if isSnapshotMode {
+            self.currentTheme = .defaultTheme
+        } else if let raw = UserDefaults.standard.string(forKey: Self.selectedThemeDefaultsKey),
+                  let saved = IslandTheme(rawValue: raw) {
+            self.currentTheme = saved
+        } else {
+            self.currentTheme = .defaultTheme
+        }
+
         self.launchAtLoginEnabled = isSnapshotMode ? false : LaunchAtLoginService.isEnabled
 
         self.media = MediaMonitor(detectInstalledApps: !isSnapshotMode)
@@ -264,9 +282,34 @@ public final class IslandStateStore: ObservableObject {
         notchMetrics.menuBarHeight
     }
 
-    /// Single flagship Midnight Rose brand theme.
-    public var currentTheme: IslandTheme {
-        .midnightRose
+    /// Switches theme smoothly with an optional subtle HUD confirmation.
+    public func selectTheme(_ theme: IslandTheme, announceHUD: Bool = false) {
+        guard currentTheme != theme else { return }
+        withAnimation(.easeInOut(duration: 0.28)) {
+            currentTheme = theme
+        }
+        if announceHUD {
+            showHUD(
+                TransientHUDItem(
+                    kind: .info,
+                    title: "主题 · \(theme.localizedName)",
+                    subtitle: theme.tagline,
+                    symbolName: theme.iconName,
+                    duration: 1.8
+                )
+            )
+        }
+    }
+
+    /// Cycles immediately to the next visual theme.
+    public func cycleNextTheme(announceHUD: Bool = true) {
+        selectTheme(currentTheme.nextTheme, announceHUD: announceHUD)
+    }
+
+    public func toggleThemePicker() {
+        withAnimation(IslandPhysics.tabSwitchSpring) {
+            isThemePickerOpen.toggle()
+        }
     }
 
     /// Indicates whether collapsed mode has live activity (real playing media or real stashed files)
@@ -360,6 +403,9 @@ public final class IslandStateStore: ObservableObject {
         cancelHoverTasks()
         if isEditingTodo {
             isEditingTodo = false
+        }
+        if isThemePickerOpen {
+            isThemePickerOpen = false
         }
         if force {
             suppressHoverUntilReentry(cooldown: 0.45)
@@ -540,7 +586,7 @@ public final class IslandStateStore: ObservableObject {
                 title: title,
                 subtitle: subtitle,
                 symbolName: "dot.radiowaves.left.and.right",
-                accentHex: launched ? "#FF94BE" : "#FBBF24",
+                accentHex: launched ? nil : "#FBBF24",
                 duration: 1.8
             )
         )
@@ -652,21 +698,25 @@ public final class IslandStateStore: ObservableObject {
     public static func makeSnapshotStore(
         mode: IslandMode,
         tab: IslandTab = .media,
+        theme: IslandTheme = .defaultTheme,
         hud: TransientHUDItem? = nil,
         preloadSampleShelf: Bool = false,
         preloadSampleTodos: Bool = false,
         notchMetrics: HardwareNotchMetrics = .macBookAirM5,
         hasActiveMedia: Bool = true,
         isPlaying: Bool = true,
-        keepAwakeEnabled: Bool = false
+        keepAwakeEnabled: Bool = false,
+        isThemePickerOpen: Bool = false
     ) -> IslandStateStore {
         let store = IslandStateStore(
             isSnapshotMode: true,
             notchMetrics: notchMetrics
         )
+        store.currentTheme = theme
         store.mode = mode
         store.activeTab = tab
         store.transientHUD = hud
+        store.isThemePickerOpen = isThemePickerOpen
 
         let detectedApps = MediaMonitor.detectInstalledMusicApps()
         let fallbackApps: [InstalledMusicApp] = detectedApps.isEmpty
@@ -858,7 +908,6 @@ public final class IslandStateStore: ObservableObject {
                     title: enabled ? "已开启保持亮屏" : "已关闭保持亮屏",
                     subtitle: enabled ? "系统将阻止自动休眠熄屏" : "已恢复系统默认睡眠策略",
                     symbolName: enabled ? "cup.and.saucer.fill" : "moon.zzz.fill",
-                    accentHex: enabled ? "#FF5E99" : nil,
                     duration: 2.4
                 )
             )
@@ -890,7 +939,6 @@ public final class IslandStateStore: ObservableObject {
                     title: "截屏已复制",
                     subtitle: "区域截图已保存到剪贴板",
                     symbolName: "camera.viewfinder",
-                    accentHex: "#FF94BE",
                     duration: 2.6
                 )
             )

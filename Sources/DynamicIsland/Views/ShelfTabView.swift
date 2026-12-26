@@ -2,12 +2,9 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// AuraIsland 1.0 File Shelf & Batch AirDrop Hub in flagship Midnight Rose:
-/// - **Left Full-Height Hero Zone**: Dedicated **隔空投送 (AirDrop)** — drag 1 or multiple files here
-///   to launch native macOS AirDrop immediately, or click to batch-send selected/all stashed files.
-/// - **Right Direct-Drop Shelf**: The **文件暂存台** itself IS the drag-in drop zone (no redundant box!),
-///   supporting multi-file drop-in, multi-select checkboxes, batch AirDrop, batch Copy (`⌘V`),
-///   and true native multi-file Drag-Out (`NSDraggingSession`) straight into WeChat, Mail, or Finder.
+/// AuraIsland File Shelf & Batch AirDrop Hub with clean, uncluttered visual hierarchy:
+/// - Left sculpted AirDrop card (clean solid surface at rest; dashed halo activates only while dragging over it)
+/// - Right file list with frameless-at-rest inline actions (zero nested box noise!) and flush bottom batch dock.
 public struct ShelfTabView: View {
     @ObservedObject public var store: IslandStateStore
     @StateObject private var uiState = ShelfTabUIState()
@@ -16,11 +13,10 @@ public struct ShelfTabView: View {
         self.store = store
     }
 
-    private var theme: IslandTheme { .midnightRose }
+    private var theme: IslandTheme { store.currentTheme }
     private var shelf: ShelfStore { store.shelf }
     private var isNotched: Bool { store.notchMetrics.hasNotch }
 
-    /// Selected items if user checked a subset; otherwise ALL stashed items for effortless batch transfer.
     private var activeBatchItems: [ShelfFileItem] {
         let validSelected = shelf.items.filter { uiState.selectedIDs.contains($0.id) }
         return validSelected.isEmpty ? shelf.items : validSelected
@@ -46,10 +42,11 @@ public struct ShelfTabView: View {
         }
     }
 
-    // MARK: - Left Full-Height Dedicated AirDrop Zone
+    // MARK: - Left Sculpted AirDrop Card
 
     private var airDropHeroZone: some View {
-        let shape = SquircleCardShape(cornerRadius: IslandRadius.dropZone)
+        let radius = IslandRadius.dropZone * theme.cardRadiusScale
+        let shape = SquircleCardShape(cornerRadius: radius)
         let targeted = uiState.isAirDropTargeted
         let highlighted = targeted || uiState.isAirDropHovered
         let batchCount = activeBatchItems.count
@@ -57,104 +54,101 @@ public struct ShelfTabView: View {
         return Button {
             handleAirDropHeroTap()
         } label: {
-            VStack(spacing: 10) {
+            VStack(spacing: store.isThemePickerOpen ? 6 : 10) {
                 ZStack {
-                    // Subtle radar halo rings
+                    if !store.isThemePickerOpen {
+                        Circle()
+                            .strokeBorder(
+                                theme.primaryAccent.opacity(highlighted ? 0.16 : 0.07),
+                                lineWidth: 0.65
+                            )
+                            .frame(width: 72, height: 72)
+                    }
+
                     Circle()
                         .strokeBorder(
-                            IslandColors.roseQuartz.opacity(highlighted ? 0.28 : 0.14),
+                            theme.primaryAccent.opacity(highlighted ? 0.32 : 0.15),
                             lineWidth: 0.75
                         )
-                        .frame(width: 60, height: 60)
+                        .frame(width: store.isThemePickerOpen ? 46 : 56, height: store.isThemePickerOpen ? 46 : 56)
 
                     Circle()
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    IslandColors.roseQuartz.opacity(highlighted ? 0.34 : 0.18),
-                                    IslandColors.champagneBlush.opacity(highlighted ? 0.22 : 0.10)
+                                    theme.primaryAccent.opacity(highlighted ? 0.32 : 0.16),
+                                    theme.secondaryAccent.opacity(highlighted ? 0.18 : 0.08)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
                             )
                         )
-                        .frame(width: 44, height: 44)
+                        .frame(width: store.isThemePickerOpen ? 34 : 40, height: store.isThemePickerOpen ? 34 : 40)
                         .overlay(
                             Circle()
-                                .strokeBorder(IslandColors.champagneBlush.opacity(highlighted ? 0.70 : 0.36), lineWidth: 0.8)
+                                .strokeBorder(theme.pillBorder.opacity(highlighted ? 0.95 : 0.55), lineWidth: 0.75)
                         )
 
                     Image(systemName: "dot.radiowaves.left.and.right")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(highlighted ? IslandColors.textPrimary : IslandColors.champagneBlush)
-                        .shadow(color: IslandColors.roseQuartz.opacity(0.60), radius: 6, x: 0, y: 0)
+                        .font(.system(size: store.isThemePickerOpen ? 14 : 16, weight: .semibold))
+                        .foregroundStyle(highlighted ? theme.textPrimary : theme.primaryAccent)
                 }
 
-                VStack(spacing: 3) {
+                VStack(spacing: 2.5) {
                     Text(targeted ? "松手立即投送" : "隔空投送")
                         .font(IslandTypography.sectionTitle)
                         .foregroundStyle(theme.textPrimary)
 
                     Text(airDropSubtitle(batchCount: batchCount))
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(highlighted ? IslandColors.champagneBlush : theme.textSecondary)
+                        .foregroundStyle(highlighted ? theme.textPrimary.opacity(0.85) : theme.textSecondary)
                         .lineLimit(1)
                 }
 
                 if batchCount > 0 && !targeted {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4.5) {
                         Image(systemName: "paperplane.fill")
                             .font(.system(size: 8.5, weight: .semibold))
                         Text(hasSelection ? "发送已选 \(batchCount) 项" : "批量发送 \(batchCount) 项")
                             .font(.system(size: 9.5, weight: .semibold))
                             .islandTabularNumbers()
                     }
-                    .foregroundStyle(Color(hex: 0x0A0509))
-                    .padding(.horizontal, 10)
-                    .frame(height: 22)
+                    .foregroundStyle(theme.primaryButtonForeground)
+                    .padding(.horizontal, 11)
+                    .frame(height: 23)
                     .background(
                         CapsulePillShape()
-                            .fill(
-                                LinearGradient(
-                                    colors: [IslandColors.roseQuartz, IslandColors.sakuraVelvet],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
+                            .fill(theme.primaryButtonGradient)
                     )
-                    .shadow(color: IslandColors.roseQuartz.opacity(0.35), radius: 6, x: 0, y: 2)
+                    .shadow(color: theme.glowColor.opacity(0.26 * theme.haloOpacityScale), radius: 6, x: 0, y: 2)
                 }
             }
             .padding(.horizontal, 10)
-            .frame(width: isNotched ? 150 : 134)
+            .frame(width: isNotched ? 152 : 134)
             .frame(maxHeight: .infinity)
             .background(
                 ZStack {
+                    shape.fill(highlighted ? theme.surfaceTint : theme.cardFill)
                     shape.fill(
-                        highlighted
-                            ? Color(hex: 0xFF5E99, opacity: 0.16)
-                            : Color(hex: 0xFFF5F8, opacity: 0.048)
+                        LinearGradient(
+                            colors: [theme.topSpecularHighlight, Color.clear],
+                            startPoint: .top,
+                            endPoint: .center
+                        )
                     )
-                    RadialGradient(
-                        colors: [
-                            IslandColors.roseQuartz.opacity(highlighted ? 0.24 : 0.09),
-                            IslandColors.champagneBlush.opacity(highlighted ? 0.10 : 0.03),
-                            Color.clear
-                        ],
-                        center: .center,
-                        startRadius: 4,
-                        endRadius: 96
-                    )
-                    .clipShape(shape)
                 }
             )
-            .overlay(
-                shape.stroke(
-                    highlighted ? IslandColors.champagneBlush.opacity(0.82) : IslandColors.roseQuartz.opacity(0.34),
-                    style: IslandStroke.dropZoneStyle
-                )
-            )
-            .scaleEffect(targeted ? 1.025 : 1.0)
+            .overlay {
+                if targeted {
+                    shape.stroke(theme.primaryAccent.opacity(0.85), style: IslandStroke.dropZoneStyle)
+                } else {
+                    shape.strokeBorder(
+                        highlighted ? theme.pillBorder : theme.hairlineSubtle,
+                        lineWidth: IslandStroke.hairlineWidth
+                    )
+                }
+            }
+            .scaleEffect(targeted ? 1.02 : 1.0)
             .contentShape(shape)
         }
         .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.025))
@@ -185,22 +179,23 @@ public struct ShelfTabView: View {
         return "拖入文件即刻发送"
     }
 
-    // MARK: - Right Direct-Drop File Shelf & Batch Transfer Area (100% Top-Aligned with Left AirDrop Zone)
+    // MARK: - Right Direct-Drop File Shelf & Batch Transfer Area
 
     private var stashedFilesDirectDropArea: some View {
-        let rowHeight: CGFloat = isNotched ? 44 : 38
-        let rowSpacing: CGFloat = isNotched ? 6 : 5
+        let maxVisible = store.isThemePickerOpen ? 2 : 3
+        let rowHeight: CGFloat = store.isThemePickerOpen ? 43 : (isNotched ? 47 : 38)
+        let rowSpacing: CGFloat = isNotched ? 7 : 5
         let isDropActive = uiState.isShelfDropTargeted
-        let trayShape = SquircleCardShape(cornerRadius: IslandRadius.dropZone)
+        let trayShape = SquircleCardShape(cornerRadius: IslandRadius.dropZone * theme.cardRadiusScale)
 
         return ZStack {
             if shelf.isEmpty {
                 emptyDirectDropShelf(isDropActive: isDropActive)
             } else {
                 VStack(spacing: 8) {
-                    if store.isSnapshotMode || shelf.items.count <= 3 {
+                    if store.isSnapshotMode || shelf.items.count <= maxVisible {
                         VStack(spacing: rowSpacing) {
-                            ForEach(shelf.items.prefix(3)) { item in
+                            ForEach(shelf.items.prefix(maxVisible)) { item in
                                 shelfRow(item: item, rowHeight: rowHeight)
                             }
                         }
@@ -216,12 +211,13 @@ public struct ShelfTabView: View {
                         }
                     }
 
-                    // Bottom slim batch toolbar aligned flush with the bottom edge of the left AirDrop card
+                    // Clean bottom batch toolbar aligned flush with left AirDrop card
                     let count = activeBatchItems.count
                     HStack(spacing: 6) {
                         MultiFileDragOutPill(
                             urls: activeBatchURLs,
                             label: hasSelection ? "拖出已选 (\(count))" : "批量拖出 (\(count))",
+                            theme: theme,
                             isSnapshotMode: store.isSnapshotMode
                         )
                         .help("按住直接将这 \(count) 个文件一次性拖入微信、邮件或访达")
@@ -236,16 +232,9 @@ public struct ShelfTabView: View {
                                     .font(.system(size: 9.5, weight: .medium))
                             }
                             .foregroundStyle(theme.textSecondary)
-                            .padding(.horizontal, 8.5)
+                            .padding(.horizontal, 9)
                             .frame(height: 22)
-                            .background(
-                                CapsulePillShape()
-                                    .fill(IslandColors.obsidianElevated)
-                                    .overlay(
-                                        CapsulePillShape()
-                                            .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
-                                    )
-                            )
+                            .islandPillSurface(theme: theme, isActive: false)
                         }
                         .buttonStyle(IslandPressButtonStyle())
                         .help("一次性复制这 \(count) 个文件（⌘V 批量粘贴）")
@@ -260,32 +249,32 @@ public struct ShelfTabView: View {
                         } label: {
                             Text("清空")
                                 .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(theme.textSecondary)
+                                .foregroundStyle(uiState.isClearHovered ? IslandColors.statusCritical : theme.textTertiary)
                                 .padding(.horizontal, 9)
                                 .frame(height: 22)
                                 .background(
                                     CapsulePillShape()
-                                        .fill(IslandColors.obsidianElevated)
-                                        .overlay(
-                                            CapsulePillShape()
-                                                .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
-                                        )
+                                        .fill(uiState.isClearHovered ? IslandColors.statusCritical.opacity(0.14) : Color.clear)
                                 )
                         }
                         .buttonStyle(IslandPressButtonStyle())
+                        .onHover { hovering in
+                            withAnimation(IslandPhysics.microSpring) {
+                                uiState.isClearHovered = hovering
+                            }
+                        }
                     }
                     .frame(height: 22)
                 }
             }
 
-            // Live visual feedback overlay when dragging files directly over a non-empty shelf
             if isDropActive && !shelf.isEmpty {
                 ZStack {
-                    trayShape.fill(Color(hex: 0x0A0509, opacity: 0.78))
+                    trayShape.fill(Color.black.opacity(0.76))
                     VStack(spacing: 5) {
                         Image(systemName: "arrow.down.doc.fill")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(theme.secondaryAccent)
+                            .foregroundStyle(theme.primaryAccent)
                         Text("松手加入暂存")
                             .font(IslandTypography.sectionTitle)
                             .foregroundStyle(theme.textPrimary)
@@ -295,7 +284,7 @@ public struct ShelfTabView: View {
                     }
                 }
                 .overlay(
-                    trayShape.stroke(theme.secondaryAccent.opacity(0.85), style: IslandStroke.dropZoneStyle)
+                    trayShape.stroke(theme.primaryAccent.opacity(0.85), style: IslandStroke.dropZoneStyle)
                 )
                 .allowsHitTesting(false)
                 .transition(.opacity)
@@ -315,22 +304,18 @@ public struct ShelfTabView: View {
     }
 
     private func emptyDirectDropShelf(isDropActive: Bool) -> some View {
-        let shape = SquircleCardShape(cornerRadius: IslandRadius.dropZone)
+        let shape = SquircleCardShape(cornerRadius: IslandRadius.dropZone * theme.cardRadiusScale)
         return Button {
             presentStashPicker()
         } label: {
             VStack(spacing: 8) {
                 ZStack {
                     Circle()
-                        .fill(theme.primaryAccent.opacity(isDropActive ? 0.28 : 0.14))
-                        .frame(width: 44, height: 44)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(theme.secondaryAccent.opacity(isDropActive ? 0.65 : 0.30), lineWidth: 0.8)
-                        )
+                        .fill(theme.primaryAccent.opacity(isDropActive ? 0.26 : 0.13))
+                        .frame(width: 42, height: 42)
                     Image(systemName: isDropActive ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(isDropActive ? theme.tertiaryAccent : theme.secondaryAccent)
+                        .font(.system(size: 16.5, weight: .semibold))
+                        .foregroundStyle(isDropActive ? theme.textPrimary : theme.primaryAccent)
                 }
 
                 VStack(spacing: 3) {
@@ -345,14 +330,15 @@ public struct ShelfTabView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
-                shape.fill(isDropActive ? theme.surfaceTint : IslandColors.obsidianElevated)
+                shape.fill(isDropActive ? theme.surfaceTint : theme.cardFill)
             )
-            .overlay(
-                shape.stroke(
-                    isDropActive ? theme.secondaryAccent.opacity(0.82) : IslandColors.hairlineMedium,
-                    style: IslandStroke.dropZoneStyle
-                )
-            )
+            .overlay {
+                if isDropActive {
+                    shape.stroke(theme.primaryAccent.opacity(0.85), style: IslandStroke.dropZoneStyle)
+                } else {
+                    shape.strokeBorder(theme.hairlineSubtle, lineWidth: IslandStroke.hairlineWidth)
+                }
+            }
             .contentShape(shape)
         }
         .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.015))
@@ -363,6 +349,7 @@ public struct ShelfTabView: View {
         return ShelfFileRowView(
             item: item,
             store: store,
+            theme: theme,
             rowHeight: rowHeight,
             isSelected: isSelected,
             enableDragOut: !store.isSnapshotMode,
@@ -416,36 +403,33 @@ public struct ShelfTabView: View {
     }
 }
 
-// MARK: - Native AppKit Multi-File Drag-Out Pill (`NSDraggingSession`)
+// MARK: - Native AppKit Multi-File Drag-Out Pill
 
-/// Genuine macOS multi-file drag-out handle: dragging this pill initiates an AppKit `NSDraggingSession`
-/// carrying ALL selected or stashed file URLs simultaneously, allowing instant batch drag-out to WeChat, Mail, or Finder.
 private struct MultiFileDragOutPill: View {
     let urls: [URL]
     let label: String
+    let theme: IslandTheme
     let isSnapshotMode: Bool
 
     @StateObject private var hoverState = SimpleHoverState()
 
-    private var theme: IslandTheme { .midnightRose }
-
     var body: some View {
-        let pill = HStack(spacing: 4) {
+        HStack(spacing: 4) {
             Image(systemName: "square.stack.3d.up.fill")
                 .font(.system(size: 8.5, weight: .semibold))
             Text(label)
                 .font(.system(size: 9.5, weight: .semibold))
                 .islandTabularNumbers()
         }
-        .foregroundStyle(hoverState.isHovered ? theme.textPrimary : theme.secondaryAccent)
-        .padding(.horizontal, 8)
-        .frame(height: 21)
+        .foregroundStyle(hoverState.isHovered ? theme.textPrimary : theme.primaryAccent)
+        .padding(.horizontal, 9)
+        .frame(height: 22)
         .background(
             CapsulePillShape()
-                .fill(hoverState.isHovered ? Color(hex: 0xFF5E99, opacity: 0.22) : theme.surfaceTint)
+                .fill(hoverState.isHovered ? theme.surfaceTint.opacity(1.35) : theme.surfaceTint)
                 .overlay(
                     CapsulePillShape()
-                        .strokeBorder(theme.pillBorder, lineWidth: 0.7)
+                        .strokeBorder(theme.pillBorder, lineWidth: 0.65)
                 )
         )
         .overlay {
@@ -458,7 +442,6 @@ private struct MultiFileDragOutPill: View {
                 hoverState.isHovered = hovering
             }
         }
-        return pill
     }
 }
 
@@ -518,11 +501,12 @@ private final class MultiFileDragSourceNSView: NSView, NSDraggingSource {
     }
 }
 
-// MARK: - Shelf File Row (With Multi-Select Checkbox + Single Drag-Out)
+// MARK: - Shelf File Row (Clean, Uncluttered, Frameless Actions at Rest)
 
 private struct ShelfFileRowView: View {
     let item: ShelfFileItem
     @ObservedObject var store: IslandStateStore
+    let theme: IslandTheme
     let rowHeight: CGFloat
     let isSelected: Bool
     let enableDragOut: Bool
@@ -534,43 +518,40 @@ private struct ShelfFileRowView: View {
 
     @StateObject private var hoverState = ShelfRowHoverState()
 
-    private var theme: IslandTheme { .midnightRose }
-
     private var categoryTint: Color {
         switch item.category {
-        case .document: return IslandColors.sakuraVelvet
-        case .image: return IslandColors.roseQuartz
-        case .code: return IslandColors.champagneBlush
+        case .document: return theme.primaryAccent
+        case .image: return theme.secondaryAccent
+        case .code: return theme.tertiaryAccent
         case .archive: return IslandColors.statusWarning
-        case .media: return Color(hex: 0xF472B6)
-        case .folder: return IslandColors.sakuraVelvet
-        case .other: return IslandColors.roseQuartz
+        case .media: return theme.secondaryAccent
+        case .folder: return theme.primaryAccent
+        case .other: return theme.textSecondary
         }
     }
 
     var body: some View {
-        let rowContent = HStack(spacing: 8.5) {
-            // Compact multi-select checkbox
+        let rowContent = HStack(spacing: 9) {
             Button(action: onToggleSelect) {
                 ZStack {
                     Circle()
                         .fill(
                             isSelected
-                                ? AnyShapeStyle(LinearGradient(colors: [IslandColors.roseQuartz, IslandColors.sakuraVelvet], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                ? AnyShapeStyle(theme.primaryButtonGradient)
                                 : AnyShapeStyle(Color.clear)
                         )
                         .frame(width: 15, height: 15)
                         .overlay(
                             Circle()
                                 .strokeBorder(
-                                    isSelected ? Color.clear : (hoverState.isRowHovered ? IslandColors.roseQuartz.opacity(0.70) : IslandColors.hairlineBright),
+                                    isSelected ? Color.clear : (hoverState.isRowHovered ? theme.primaryAccent.opacity(0.75) : theme.hairlineBright),
                                     lineWidth: 1.1
                                 )
                         )
                     if isSelected {
                         Image(systemName: "checkmark")
                             .font(.system(size: 8.5, weight: .bold))
-                            .foregroundStyle(Color(hex: 0x0A0509))
+                            .foregroundStyle(theme.primaryButtonForeground)
                     }
                 }
                 .contentShape(Circle().inset(by: -4))
@@ -601,8 +582,8 @@ private struct ShelfFileRowView: View {
             .onTapGesture(count: 2, perform: onOpen)
             .onTapGesture(count: 1, perform: onToggleSelect)
 
-            // Inline 24×24 tactile actions: AirDrop, Reveal in Finder, Remove
-            HStack(spacing: 4) {
+            // Frameless-at-rest inline actions (zero tiny box noise!)
+            HStack(spacing: 2) {
                 actionButton(
                     symbol: "dot.radiowaves.left.and.right",
                     helpText: "隔空投送此文件",
@@ -634,10 +615,10 @@ private struct ShelfFileRowView: View {
                 }
             }
         }
-        .padding(.horizontal, 9)
+        .padding(.horizontal, 10)
         .frame(height: rowHeight)
-        .islandCardSurface(cornerRadius: 12, isHighlighted: isSelected || hoverState.isRowHovered)
-        .contentShape(SquircleCardShape(cornerRadius: 12))
+        .islandCardSurface(theme: theme, cornerRadius: 12, isHighlighted: isSelected || hoverState.isRowHovered)
+        .contentShape(SquircleCardShape(cornerRadius: 12 * theme.cardRadiusScale))
         .onHover { hovering in
             withAnimation(IslandPhysics.microSpring) {
                 hoverState.isRowHovered = hovering
@@ -657,25 +638,22 @@ private struct ShelfFileRowView: View {
     private var fileThumbnailView: some View {
         let hasThumb = store.shelf.hasRealThumbnail(for: item)
         let realExists = !store.isSnapshotMode && FileManager.default.fileExists(atPath: item.url.path)
+        let r = 6.5 * theme.cardRadiusScale
 
         if hasThumb {
             Image(nsImage: store.shelf.iconImage(for: item))
                 .resizable()
                 .scaledToFill()
                 .frame(width: 26, height: 26)
-                .clipShape(RoundedRectangle(cornerRadius: 6.5, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                        .strokeBorder(IslandColors.hairlineMedium, lineWidth: 0.7)
+                    RoundedRectangle(cornerRadius: r, style: .continuous)
+                        .strokeBorder(theme.hairlineMedium, lineWidth: 0.6)
                 )
         } else if realExists {
             ZStack {
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .fill(IslandColors.obsidianElevated)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
-                    )
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(theme.cardFill)
                 Image(nsImage: store.shelf.iconImage(for: item))
                     .resizable()
                     .scaledToFit()
@@ -684,12 +662,8 @@ private struct ShelfFileRowView: View {
             .frame(width: 26, height: 26)
         } else {
             ZStack {
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                    .fill(categoryTint.opacity(0.15))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                            .strokeBorder(categoryTint.opacity(0.32), lineWidth: 0.7)
-                    )
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(categoryTint.opacity(0.14))
                 Image(systemName: item.symbolName)
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(categoryTint)
@@ -712,9 +686,9 @@ private struct ShelfFileRowView: View {
                 .foregroundStyle(
                     isHovered
                         ? (isDestructive ? IslandColors.statusCritical : theme.textPrimary)
-                        : theme.textSecondary.opacity(0.85)
+                        : theme.textSecondary.opacity(hoverState.isRowHovered ? 0.90 : 0.58)
                 )
-                .islandFileActionButtonSurface(isHovered: isHovered, isDestructive: isDestructive)
+                .islandFileActionButtonSurface(theme: theme, isHovered: isHovered, isDestructive: isDestructive)
         }
         .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.06))
         .help(helpText)
@@ -733,6 +707,7 @@ private final class ShelfTabUIState: ObservableObject {
     @Published var isAirDropHovered: Bool = false
     @Published var isAirDropTargeted: Bool = false
     @Published var isShelfDropTargeted: Bool = false
+    @Published var isClearHovered: Bool = false
     @Published var selectedIDs: Set<UUID> = []
 }
 

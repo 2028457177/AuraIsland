@@ -12,9 +12,9 @@ public extension Color {
     }
 }
 
-// MARK: - Core Midnight Rose Obsidian Palette
+// MARK: - Core Neutral & Semantic Palette
 
-/// Foundational Hardware-Fused Pure Black & Velvet Midnight Rose Obsidian surfaces, typography, and semantic tokens.
+/// Foundational Hardware-Fused Pure Black & Semantic Tokens shared across all AuraIsland themes.
 public enum IslandColors {
     // Hardware bezel fusion
     /// Pure `#000000` black matching the physical MacBook display bezel and hardware camera notch 1:1.
@@ -22,101 +22,418 @@ public enum IslandColors {
     /// Pure `#000000` fill for collapsed states so the software wings fuse invisibly into the hardware notch.
     public static let collapsedHardwareFill = Color(hex: 0x000000)
 
-    // Velvet Midnight Rose obsidian surfaces
+    // Neutral fallback surfaces (legacy compatibility; prefer `theme.*` in views)
     public static let obsidianBase = Color(hex: 0x000000)
-    public static let obsidianMid = Color(hex: 0x080508)
-    public static let obsidianDeep = Color(hex: 0x10080F)
-    public static let obsidianElevated = Color(hex: 0xFFF5F8, opacity: 0.052)
-    public static let obsidianElevatedHover = Color(hex: 0xFFF0F5, opacity: 0.095)
-    public static let obsidianPressed = Color(hex: 0xFFE8F0, opacity: 0.145)
-    public static let obsidianControlTrack = Color(hex: 0xFFEAF2, opacity: 0.12)
+    public static let obsidianMid = Color(hex: 0x090A0D)
+    public static let obsidianDeep = Color(hex: 0x111318)
+    public static let obsidianElevated = Color(hex: 0xFFFFFF, opacity: 0.055)
+    public static let obsidianElevatedHover = Color(hex: 0xFFFFFF, opacity: 0.10)
+    public static let obsidianPressed = Color(hex: 0xFFFFFF, opacity: 0.15)
+    public static let obsidianControlTrack = Color(hex: 0xFFFFFF, opacity: 0.11)
 
-    /// Hardware-fused vertical gradient: stays strictly `#000000` across the entire top hardware notch
-    /// band (`0%...24%`) so there is zero seam against the physical camera bezel, then glides into
-    /// a restrained velvet midnight-rose obsidian floor (`#080508 -> #10080F`).
     public static var obsidianBodyGradient: LinearGradient {
+        IslandTheme.defaultTheme.bodyGradient
+    }
+
+    // Legacy named accents (used only by fallback helpers)
+    public static let roseQuartz = Color(hex: 0xF472B6)
+    public static let sakuraVelvet = Color(hex: 0xF9A8D4)
+    public static let champagneBlush = Color(hex: 0xFCE7F3)
+    public static let deepBerryGlow = Color(hex: 0x9D174D)
+
+    // Neutral hairlines
+    public static let hairlineSubtle = Color(hex: 0xFFFFFF, opacity: 0.075)
+    public static let hairlineMedium = Color(hex: 0xFFFFFF, opacity: 0.13)
+    public static let hairlineBright = Color(hex: 0xFFFFFF, opacity: 0.24)
+
+    // Neutral typography hierarchy
+    public static let textPrimary = Color(hex: 0xF8FAFC)
+    public static let textSecondary = Color(hex: 0x94A3B8)
+    public static let textTertiary = Color(hex: 0x64748B)
+
+    // Harmonized dark-mode semantic colors
+    public static let statusSuccess = Color(hex: 0x34D399)
+    public static let statusWarning = Color(hex: 0xFBBF24)
+    public static let statusCritical = Color(hex: 0xFB7185)
+    public static let statusInfo = Color(hex: 0x60A5FA)
+}
+
+// MARK: - Curated Multi-Style Theme System
+
+/// Six sharply distinct, high-craft visual themes for AuraIsland.
+/// Every theme preserves strict `#000000` physical MacBook notch bezel fusion at `y = 0...notchHeight`
+/// while transforming body materiality, lighting, specular rims, card geometry, typography vibe, and accents.
+public enum IslandTheme: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
+    /// Apple Pro / visionOS-inspired pure liquid titanium obsidian & optical ice refraction.
+    case titaniumGlass = "titanium-glass"
+    /// Dieter Rams / Braun / Teenage Engineering matte anodized charcoal & crisp Signal Orange.
+    case braunHardware = "braun-hardware"
+    /// Nordic frosted arctic glass with luminous cyan & aurora mint specular highlights.
+    case glacierAurora = "glacier-aurora"
+    /// Wabi-Sabi Kyoto sumi-ink charcoal, warm washi cream & serene celadon jade.
+    case kyotoMatcha = "kyoto-matcha"
+    /// Linear / Raycast-inspired deep void indigo with vivid periwinkle & cyan highlights.
+    case cyberCobalt = "cyber-cobalt"
+    /// Elevated, de-muddied Noir Rose obsidian with refined champagne-blush silk highlights.
+    case midnightRose = "midnight-rose"
+
+    /// Default flagship theme on first launch.
+    public static let defaultTheme: IslandTheme = .titaniumGlass
+
+    /// Backwards-compatible convenience alias.
+    public static let current: IslandTheme = .defaultTheme
+
+    public var id: String { rawValue }
+
+    /// Cycles to the next theme in order.
+    public var nextTheme: IslandTheme {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .defaultTheme }
+        return all[(idx + 1) % all.count]
+    }
+
+    // MARK: - Naming & Identity
+
+    public var displayName: String {
+        switch self {
+        case .titaniumGlass: return "Titanium Glass"
+        case .braunHardware: return "Braun Hardware"
+        case .glacierAurora: return "Glacier Aurora"
+        case .kyotoMatcha: return "Kyoto Ink"
+        case .cyberCobalt: return "Midnight Linear"
+        case .midnightRose: return "Velvet Rose"
+        }
+    }
+
+    public var localizedName: String {
+        switch self {
+        case .titaniumGlass: return "液态钛银"
+        case .braunHardware: return "博朗机械"
+        case .glacierAurora: return "冰川极光"
+        case .kyotoMatcha: return "京都墨玉"
+        case .cyberCobalt: return "午夜线性"
+        case .midnightRose: return "丝绒玫瑰"
+        }
+    }
+
+    /// Ultra-compact 2-char Chinese label for the inline Theme Dock strip.
+    public var shortName: String {
+        switch self {
+        case .titaniumGlass: return "钛银"
+        case .braunHardware: return "博朗"
+        case .glacierAurora: return "极光"
+        case .kyotoMatcha: return "墨玉"
+        case .cyberCobalt: return "线性"
+        case .midnightRose: return "玫瑰"
+        }
+    }
+
+    /// Concise editorial style descriptor for menus & tooltips.
+    public var tagline: String {
+        switch self {
+        case .titaniumGlass: return "Apple Pro 液态极简"
+        case .braunHardware: return "工业机械 · 信号橙"
+        case .glacierAurora: return "北欧通透冷光玻璃"
+        case .kyotoMatcha: return "东方墨韵 · 玉青温润"
+        case .cyberCobalt: return "极客暗黑 · 电光蓝紫"
+        case .midnightRose: return "高定黑曜 · 暗夜柔粉"
+        }
+    }
+
+    public var iconName: String {
+        switch self {
+        case .titaniumGlass: return "circle.hexagongrid.fill"
+        case .braunHardware: return "dial.medium.fill"
+        case .glacierAurora: return "snowflake"
+        case .kyotoMatcha: return "leaf.fill"
+        case .cyberCobalt: return "sparkles"
+        case .midnightRose: return "moon.stars.fill"
+        }
+    }
+
+    // MARK: - Material & Geometry Personality
+
+    /// Scales inner card corner radii so Braun Hardware feels machined & crisp while Glass themes feel liquid.
+    public var cardRadiusScale: CGFloat {
+        switch self {
+        case .braunHardware: return 0.68
+        case .kyotoMatcha: return 0.90
+        default: return 1.0
+        }
+    }
+
+    /// Whether secondary labels/headers favor crisp monospaced industrial styling.
+    public var usesTechnicalTypography: Bool {
+        self == .braunHardware
+    }
+
+    /// Whether precision watch-dial tick marks & oscilloscope grid lines are rendered (Braun Hardware signature).
+    public var usesPrecisionDialDetails: Bool {
+        self == .braunHardware
+    }
+
+    /// Subtle inner bottom caustic reflection color for Liquid Glass optical depth.
+    public var bottomCausticColor: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xE2E8F0, opacity: 0.14)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.08)
+        case .glacierAurora: return Color(hex: 0x7DD3FC, opacity: 0.22)
+        case .kyotoMatcha: return Color(hex: 0xE6D5A9, opacity: 0.15)
+        case .cyberCobalt: return Color(hex: 0xA5B4FC, opacity: 0.20)
+        case .midnightRose: return Color(hex: 0xFBCFE8, opacity: 0.16)
+        }
+    }
+
+    /// Controls audio visualizer bar corner roundness (crisp LED ticks for Braun vs liquid capsules).
+    public var usesSegmentedBars: Bool {
+        self == .braunHardware
+    }
+
+    /// Multiplier for rotating aurora rim visibility (kept whisper-quiet on Titanium & Braun).
+    public var auroraOpacityScale: Double {
+        switch self {
+        case .titaniumGlass: return 0.24
+        case .braunHardware: return 0.10
+        case .glacierAurora: return 0.82
+        case .kyotoMatcha: return 0.34
+        case .cyberCobalt: return 0.72
+        case .midnightRose: return 0.56
+        }
+    }
+
+    /// Multiplier for specular glass sweep shimmer.
+    public var shimmerOpacityScale: Double {
+        switch self {
+        case .titaniumGlass: return 1.15
+        case .braunHardware: return 0.18
+        case .glacierAurora: return 1.25
+        case .kyotoMatcha: return 0.48
+        case .cyberCobalt: return 0.92
+        case .midnightRose: return 0.72
+        }
+    }
+
+    /// Multiplier for subtle ambient halo beneath the expanded island.
+    public var haloOpacityScale: Double {
+        switch self {
+        case .titaniumGlass: return 0.42
+        case .braunHardware: return 0.28
+        case .glacierAurora: return 0.95
+        case .kyotoMatcha: return 0.55
+        case .cyberCobalt: return 0.90
+        case .midnightRose: return 0.72
+        }
+    }
+
+    /// Intensity of internal ambient glow pool inside the expanded shell.
+    public var atmosphereIntensity: Double {
+        switch self {
+        case .titaniumGlass: return 0.52
+        case .braunHardware: return 0.22
+        case .glacierAurora: return 1.00
+        case .kyotoMatcha: return 0.62
+        case .cyberCobalt: return 0.92
+        case .midnightRose: return 0.72
+        }
+    }
+
+    // MARK: - Shell Body Gradients (Strict #000000 Top Bezel Fusion)
+
+    public var bodyMidColor: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0x0A0B0E)
+        case .braunHardware: return Color(hex: 0x111110)
+        case .glacierAurora: return Color(hex: 0x060D16)
+        case .kyotoMatcha: return Color(hex: 0x080D0B)
+        case .cyberCobalt: return Color(hex: 0x080814)
+        case .midnightRose: return Color(hex: 0x090609)
+        }
+    }
+
+    public var bodyDeepColor: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0x13161D)
+        case .braunHardware: return Color(hex: 0x1A1917)
+        case .glacierAurora: return Color(hex: 0x0C1A2B)
+        case .kyotoMatcha: return Color(hex: 0x101A15)
+        case .cyberCobalt: return Color(hex: 0x121228)
+        case .midnightRose: return Color(hex: 0x140B12)
+        }
+    }
+
+    /// Hardware-fused vertical shell gradient: strictly `#000000` across the physical notch band (`0...22%`).
+    public var bodyGradient: LinearGradient {
         LinearGradient(
             stops: [
-                .init(color: hardwareBlack, location: 0.0),
-                .init(color: hardwareBlack, location: 0.24),
-                .init(color: obsidianMid, location: 0.62),
-                .init(color: obsidianDeep, location: 1.0)
+                .init(color: IslandColors.hardwareBlack, location: 0.0),
+                .init(color: IslandColors.hardwareBlack, location: 0.22),
+                .init(color: bodyMidColor, location: 0.58),
+                .init(color: bodyDeepColor, location: 1.0)
             ],
             startPoint: .top,
             endPoint: .bottom
         )
     }
 
-    // Midnight Rose signature accents
-    /// Crisp jewel-toned Rose Quartz (`#FF5E99`).
-    public static let roseQuartz = Color(hex: 0xFF5E99)
-    /// Soft Sakura Velvet (`#FF94BE`).
-    public static let sakuraVelvet = Color(hex: 0xFF94BE)
-    /// Delicate Champagne Blush specular highlight (`#FFD6E7`).
-    public static let champagneBlush = Color(hex: 0xFFD6E7)
-    /// Grounded Deep Berry ambient halo (`#B8326A`).
-    public static let deepBerryGlow = Color(hex: 0xB8326A)
+    // MARK: - Surface & Glass Tokens
 
-    // Hairline borders (warm pearl-rose tint)
-    public static let hairlineSubtle = Color(hex: 0xFFEAF2, opacity: 0.085)
-    public static let hairlineMedium = Color(hex: 0xFFE0EC, opacity: 0.14)
-    public static let hairlineBright = Color(hex: 0xFFD6E7, opacity: 0.24)
-
-    // Typography hierarchy (WCAG AA/AAA on #000000 -> #10080F)
-    public static let textPrimary = Color(hex: 0xFAF6F8)
-    public static let textSecondary = Color(hex: 0xB3A5AC)
-    public static let textTertiary = Color(hex: 0x7A6C73)
-
-    // Harmonized dark-mode semantic colors
-    public static let statusSuccess = Color(hex: 0x4ADE80)
-    public static let statusWarning = Color(hex: 0xFBBF24)
-    public static let statusCritical = Color(hex: 0xFB7185)
-    public static let statusInfo = Color(hex: 0xFF94BE)
-}
-
-// MARK: - Single Flagship Brand Theme: Midnight Rose
-
-/// Flagship brand theme for AuraIsland 1.0: **Midnight Rose (暗夜玫瑰)**.
-public enum IslandTheme: String, CaseIterable, Identifiable, Codable, Hashable, Sendable {
-    case midnightRose = "midnight-rose"
-
-    /// Convenience singleton accessor for the flagship Midnight Rose theme.
-    public static let current: IslandTheme = .midnightRose
-
-    public var id: String { rawValue }
-
-    /// English editorial brand theme name.
-    public var displayName: String { "Midnight Rose" }
-
-    /// Concise Chinese brand theme name.
-    public var localizedName: String { "暗夜玫瑰" }
-
-    /// SF Symbol representing the Midnight Rose aesthetic signature.
-    public var iconName: String { "moon.stars.fill" }
-
-    /// Primary luminous Rose Quartz accent (`#FF5E99`).
-    public var primaryAccent: Color { IslandColors.roseQuartz }
-
-    /// Secondary harmonic Sakura Velvet accent (`#FF94BE`).
-    public var secondaryAccent: Color { IslandColors.sakuraVelvet }
-
-    /// Tertiary Champagne Blush highlight stop (`#FFD6E7`).
-    public var tertiaryAccent: Color { IslandColors.champagneBlush }
-
-    /// Deep Berry base stop for smooth volume bars and moody ambient halos (`#B8326A`).
-    public var deepAccent: Color { IslandColors.deepBerryGlow }
-
-    /// Ordered color palette for gradients, waveforms, sparklines, and ambient halos.
-    public var accentColors: [Color] {
-        [primaryAccent, secondaryAccent, tertiaryAccent]
+    public var cardFill: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.052)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.052)
+        case .glacierAurora: return Color(hex: 0xBAE6FD, opacity: 0.062)
+        case .kyotoMatcha: return Color(hex: 0xECFDF5, opacity: 0.048)
+        case .cyberCobalt: return Color(hex: 0xC7D2FE, opacity: 0.058)
+        case .midnightRose: return Color(hex: 0xFFF1F5, opacity: 0.048)
+        }
     }
 
-    /// Two-stop swatch for brand accents.
+    public var cardHoverFill: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.095)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.092)
+        case .glacierAurora: return Color(hex: 0xBAE6FD, opacity: 0.105)
+        case .kyotoMatcha: return Color(hex: 0xECFDF5, opacity: 0.088)
+        case .cyberCobalt: return Color(hex: 0xC7D2FE, opacity: 0.105)
+        case .midnightRose: return Color(hex: 0xFFF1F5, opacity: 0.092)
+        }
+    }
+
+    public var controlTrackFill: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.11)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.11)
+        case .glacierAurora: return Color(hex: 0xBAE6FD, opacity: 0.13)
+        case .kyotoMatcha: return Color(hex: 0xD1FAE5, opacity: 0.11)
+        case .cyberCobalt: return Color(hex: 0xC7D2FE, opacity: 0.13)
+        case .midnightRose: return Color(hex: 0xFFE4EE, opacity: 0.11)
+        }
+    }
+
+    public var headerTrackFill: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.04)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.045)
+        case .glacierAurora: return Color(hex: 0xBAE6FD, opacity: 0.045)
+        case .kyotoMatcha: return Color(hex: 0xECFDF5, opacity: 0.04)
+        case .cyberCobalt: return Color(hex: 0xC7D2FE, opacity: 0.048)
+        case .midnightRose: return Color(hex: 0xFFF1F5, opacity: 0.04)
+        }
+    }
+
+    public var hairlineSubtle: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.072)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.095)
+        case .glacierAurora: return Color(hex: 0xBAE6FD, opacity: 0.105)
+        case .kyotoMatcha: return Color(hex: 0xD1FAE5, opacity: 0.082)
+        case .cyberCobalt: return Color(hex: 0xC7D2FE, opacity: 0.095)
+        case .midnightRose: return Color(hex: 0xFCE7F3, opacity: 0.078)
+        }
+    }
+
+    public var hairlineMedium: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.14)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.16)
+        case .glacierAurora: return Color(hex: 0xBAE6FD, opacity: 0.18)
+        case .kyotoMatcha: return Color(hex: 0xD1FAE5, opacity: 0.15)
+        case .cyberCobalt: return Color(hex: 0xC7D2FE, opacity: 0.18)
+        case .midnightRose: return Color(hex: 0xFCE7F3, opacity: 0.15)
+        }
+    }
+
+    public var hairlineBright: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.28)
+        case .braunHardware: return Color(hex: 0xF5EFE6, opacity: 0.28)
+        case .glacierAurora: return Color(hex: 0xE0F2FE, opacity: 0.30)
+        case .kyotoMatcha: return Color(hex: 0xE6D5A9, opacity: 0.28)
+        case .cyberCobalt: return Color(hex: 0xE0E7FF, opacity: 0.30)
+        case .midnightRose: return Color(hex: 0xFCE7F3, opacity: 0.26)
+        }
+    }
+
+    public var topSpecularHighlight: Color {
+        switch self {
+        case .titaniumGlass: return Color.white.opacity(0.085)
+        case .braunHardware: return Color(hex: 0xFFF7ED, opacity: 0.045)
+        case .glacierAurora: return Color(hex: 0xE0F2FE, opacity: 0.095)
+        case .kyotoMatcha: return Color(hex: 0xF4F1EA, opacity: 0.055)
+        case .cyberCobalt: return Color(hex: 0xE0E7FF, opacity: 0.080)
+        case .midnightRose: return Color(hex: 0xFCE7F3, opacity: 0.060)
+        }
+    }
+
+    // MARK: - Signature Accents
+
+    public var primaryAccent: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xE2E8F0)
+        case .braunHardware: return Color(hex: 0xFF5C1A)
+        case .glacierAurora: return Color(hex: 0x38BDF8)
+        case .kyotoMatcha: return Color(hex: 0x5EEAD4)
+        case .cyberCobalt: return Color(hex: 0x818CF8)
+        case .midnightRose: return Color(hex: 0xF472B6)
+        }
+    }
+
+    public var secondaryAccent: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0x93C5FD)
+        case .braunHardware: return Color(hex: 0xFF9F43)
+        case .glacierAurora: return Color(hex: 0x2DD4BF)
+        case .kyotoMatcha: return Color(hex: 0xE6D5A9)
+        case .cyberCobalt: return Color(hex: 0x38BDF8)
+        case .midnightRose: return Color(hex: 0xF9A8D4)
+        }
+    }
+
+    public var tertiaryAccent: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xF8FAFC)
+        case .braunHardware: return Color(hex: 0xF4EFE6)
+        case .glacierAurora: return Color(hex: 0xE0F2FE)
+        case .kyotoMatcha: return Color(hex: 0xF4F1EA)
+        case .cyberCobalt: return Color(hex: 0xE0E7FF)
+        case .midnightRose: return Color(hex: 0xFCE7F3)
+        }
+    }
+
+    public var deepAccent: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0x64748B)
+        case .braunHardware: return Color(hex: 0xC2410C)
+        case .glacierAurora: return Color(hex: 0x0284C7)
+        case .kyotoMatcha: return Color(hex: 0x0F766E)
+        case .cyberCobalt: return Color(hex: 0x4F46E5)
+        case .midnightRose: return Color(hex: 0x9D174D)
+        }
+    }
+
+    /// Dual-color swatch displayed inside the compact Theme Orb and Theme Dock pills.
     public var swatchColors: [Color] {
-        [primaryAccent, secondaryAccent]
+        switch self {
+        case .titaniumGlass: return [Color(hex: 0xF8FAFC), Color(hex: 0x94A3B8)]
+        case .braunHardware: return [Color(hex: 0xFF5C1A), Color(hex: 0x292524)]
+        case .glacierAurora: return [Color(hex: 0x38BDF8), Color(hex: 0x2DD4BF)]
+        case .kyotoMatcha: return [Color(hex: 0x5EEAD4), Color(hex: 0xD6C296)]
+        case .cyberCobalt: return [Color(hex: 0x818CF8), Color(hex: 0x38BDF8)]
+        case .midnightRose: return [Color(hex: 0xF472B6), Color(hex: 0xFBCFE8)]
+        }
     }
 
-    /// Primary linear gradient for active progress rings, scrubbers, and spectrum bars.
+    public var accentColors: [Color] {
+        switch self {
+        case .titaniumGlass: return [Color(hex: 0x93C5FD), Color(hex: 0xE2E8F0), Color(hex: 0xF8FAFC)]
+        case .braunHardware: return [Color(hex: 0xFF5C1A), Color(hex: 0xFF8C42), Color(hex: 0xF4EFE6)]
+        case .glacierAurora: return [Color(hex: 0x38BDF8), Color(hex: 0x2DD4BF), Color(hex: 0xE0F2FE)]
+        case .kyotoMatcha: return [Color(hex: 0x34D399), Color(hex: 0x6EE7B7), Color(hex: 0xE6D5A9)]
+        case .cyberCobalt: return [Color(hex: 0x818CF8), Color(hex: 0xA78BFA), Color(hex: 0x38BDF8)]
+        case .midnightRose: return [Color(hex: 0xF472B6), Color(hex: 0xF9A8D4), Color(hex: 0xFCE7F3)]
+        }
+    }
+
     public var accentGradient: LinearGradient {
         LinearGradient(
             colors: [primaryAccent, secondaryAccent],
@@ -125,135 +442,282 @@ public enum IslandTheme: String, CaseIterable, Identifiable, Codable, Hashable, 
         )
     }
 
-    /// Horizontal gradient tailored for audio bars, progress timelines, and sparklines.
     public var horizontalAccentGradient: LinearGradient {
-        LinearGradient(
-            colors: [deepAccent, primaryAccent, secondaryAccent],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
+        switch self {
+        case .titaniumGlass:
+            return LinearGradient(
+                colors: [Color(hex: 0x60A5FA), Color(hex: 0xCBD5E1), Color(hex: 0xF8FAFC)],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        default:
+            return LinearGradient(
+                colors: [deepAccent, primaryAccent, secondaryAccent],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+        }
     }
 
-    /// Grounded deep-berry ambient glow diffused beneath the island and active media.
-    public var glowColor: Color { IslandColors.deepBerryGlow }
+    /// High-contrast focal button fill (Play/Pause, Send Batch, Add Task).
+    public var primaryButtonGradient: LinearGradient {
+        switch self {
+        case .titaniumGlass:
+            return LinearGradient(
+                colors: [Color(hex: 0xFFFFFF), Color(hex: 0xE2E8F0)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .braunHardware:
+            return LinearGradient(
+                colors: [Color(hex: 0xFF6B2B), Color(hex: 0xEA4C0E)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .glacierAurora:
+            return LinearGradient(
+                colors: [Color(hex: 0xE0F2FE), Color(hex: 0x7DD3FC)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .kyotoMatcha:
+            return LinearGradient(
+                colors: [Color(hex: 0xF4F0E2), Color(hex: 0xD8CEB2)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .cyberCobalt:
+            return LinearGradient(
+                colors: [Color(hex: 0xEEF2FF), Color(hex: 0xA5B4FC)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        case .midnightRose:
+            return LinearGradient(
+                colors: [Color(hex: 0xFFF5F8), Color(hex: 0xFBCFE8)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
 
-    /// Whisper-soft rose tint applied to active segmented pills and highlighted glass cards.
+    /// Ink color placed on top of `primaryButtonGradient` for maximum legibility.
+    public var primaryButtonForeground: Color {
+        switch self {
+        case .braunHardware: return Color(hex: 0xFFFDFB)
+        default: return Color(hex: 0x0A0B0F)
+        }
+    }
+
+    /// Dual-tone CPU & MEM sparkline color sets for `SystemTabView`.
+    public var cpuSparklineColors: [Color] {
+        switch self {
+        case .titaniumGlass: return [Color(hex: 0x60A5FA), Color(hex: 0xE2E8F0)]
+        case .braunHardware: return [Color(hex: 0xFF5C1A), Color(hex: 0xFF9F43)]
+        case .glacierAurora: return [Color(hex: 0x38BDF8), Color(hex: 0x7DD3FC)]
+        case .kyotoMatcha: return [Color(hex: 0x34D399), Color(hex: 0x6EE7B7)]
+        case .cyberCobalt: return [Color(hex: 0x818CF8), Color(hex: 0xC4B5FD)]
+        case .midnightRose: return [Color(hex: 0xF472B6), Color(hex: 0xF9A8D4)]
+        }
+    }
+
+    public var memSparklineColors: [Color] {
+        switch self {
+        case .titaniumGlass: return [Color(hex: 0x94A3B8), Color(hex: 0xF8FAFC)]
+        case .braunHardware: return [Color(hex: 0xD6C7B2), Color(hex: 0xF4EFE6)]
+        case .glacierAurora: return [Color(hex: 0x2DD4BF), Color(hex: 0xCCFBF1)]
+        case .kyotoMatcha: return [Color(hex: 0xD4BE8A), Color(hex: 0xF4EBD0)]
+        case .cyberCobalt: return [Color(hex: 0x38BDF8), Color(hex: 0xBAE6FD)]
+        case .midnightRose: return [Color(hex: 0xF9A8D4), Color(hex: 0xFCE7F3)]
+        }
+    }
+
+    public var glowColor: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0x94A3B8)
+        case .braunHardware: return Color(hex: 0xFF5C1A)
+        case .glacierAurora: return Color(hex: 0x0EA5E9)
+        case .kyotoMatcha: return Color(hex: 0x10B981)
+        case .cyberCobalt: return Color(hex: 0x6366F1)
+        case .midnightRose: return Color(hex: 0x9D174D)
+        }
+    }
+
     public var surfaceTint: Color {
-        IslandColors.roseQuartz.opacity(0.13)
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.115)
+        case .braunHardware: return Color(hex: 0xFF5C1A, opacity: 0.16)
+        case .glacierAurora: return Color(hex: 0x38BDF8, opacity: 0.15)
+        case .kyotoMatcha: return Color(hex: 0x5EEAD4, opacity: 0.13)
+        case .cyberCobalt: return Color(hex: 0x818CF8, opacity: 0.16)
+        case .midnightRose: return Color(hex: 0xF472B6, opacity: 0.14)
+        }
     }
 
-    /// Subtle elevated card background tint when inactive.
     public var cardTint: Color {
-        IslandColors.roseQuartz.opacity(0.045)
+        primaryAccent.opacity(0.05)
     }
 
-    /// Crisp pill border color for selected tabs and interactive chips.
     public var pillBorder: Color {
-        IslandColors.sakuraVelvet.opacity(0.34)
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xFFFFFF, opacity: 0.24)
+        case .braunHardware: return Color(hex: 0xFF5C1A, opacity: 0.45)
+        case .glacierAurora: return Color(hex: 0x7DD3FC, opacity: 0.36)
+        case .kyotoMatcha: return Color(hex: 0x6EE7B7, opacity: 0.32)
+        case .cyberCobalt: return Color(hex: 0xA5B4FC, opacity: 0.38)
+        case .midnightRose: return Color(hex: 0xF9A8D4, opacity: 0.34)
+        }
     }
 
-    /// 0.75pt hardware-fused specular rim gradient for `NotchIslandRimShape` in Peek / Expanded / HUD modes.
-    /// Stays strictly transparent along the top (`0.0...0.14`) so no seam collides with the hardware bezel.
+    // MARK: - Specular Rim & Aurora Edge Stops
+
     public var specularBorderGradient: LinearGradient {
-        LinearGradient(
-            stops: [
-                .init(color: Color.clear, location: 0.0),
-                .init(color: Color.clear, location: 0.14),
-                .init(color: IslandColors.roseQuartz.opacity(0.24), location: 0.44),
-                .init(color: IslandColors.sakuraVelvet.opacity(0.16), location: 0.76),
-                .init(color: IslandColors.champagneBlush.opacity(0.13), location: 1.0)
-            ],
-            startPoint: .top,
-            endPoint: .bottom
-        )
+        switch self {
+        case .titaniumGlass:
+            return LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.14),
+                    .init(color: Color.white.opacity(0.20), location: 0.45),
+                    .init(color: Color(hex: 0xCBD5E1, opacity: 0.14), location: 0.78),
+                    .init(color: Color.white.opacity(0.11), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        case .braunHardware:
+            return LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.14),
+                    .init(color: Color(hex: 0xF5EFE6, opacity: 0.18), location: 0.48),
+                    .init(color: Color(hex: 0xFF5C1A, opacity: 0.14), location: 0.85),
+                    .init(color: Color(hex: 0xF5EFE6, opacity: 0.12), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        default:
+            return LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.14),
+                    .init(color: primaryAccent.opacity(0.25), location: 0.46),
+                    .init(color: secondaryAccent.opacity(0.17), location: 0.78),
+                    .init(color: tertiaryAccent.opacity(0.13), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
     }
 
-    /// Ultra-restrained bottom-only sheen for active collapsed wings; invisible near the hardware notch junction.
     public var collapsedRimGradient: LinearGradient {
         LinearGradient(
             stops: [
-                .init(color: Color.clear, location: 0.0),
-                .init(color: Color.clear, location: 0.48),
-                .init(color: IslandColors.deepBerryGlow.opacity(0.14), location: 0.82),
-                .init(color: IslandColors.champagneBlush.opacity(0.09), location: 1.0)
+                .init(color: .clear, location: 0.0),
+                .init(color: .clear, location: 0.50),
+                .init(color: primaryAccent.opacity(0.14), location: 0.84),
+                .init(color: tertiaryAccent.opacity(0.09), location: 1.0)
             ],
             startPoint: .top,
             endPoint: .bottom
         )
     }
 
-    /// Subtle rose-champagne shimmer stops for rotating angular edge highlights.
     public var auroraRimColors: [Color] {
         [
-            IslandColors.champagneBlush.opacity(0.08),
-            IslandColors.roseQuartz.opacity(0.30),
-            IslandColors.deepBerryGlow.opacity(0.06),
-            IslandColors.sakuraVelvet.opacity(0.26),
-            IslandColors.champagneBlush.opacity(0.18),
-            IslandColors.champagneBlush.opacity(0.08)
+            tertiaryAccent.opacity(0.08),
+            primaryAccent.opacity(0.32),
+            deepAccent.opacity(0.06),
+            secondaryAccent.opacity(0.26),
+            tertiaryAccent.opacity(0.16),
+            tertiaryAccent.opacity(0.08)
         ]
     }
 
-    /// Primary high-contrast pearl text color inside the obsidian island.
-    public var textPrimary: Color { IslandColors.textPrimary }
+    // MARK: - Typography Palette
 
-    /// Secondary muted text color inside the obsidian island.
-    public var textSecondary: Color { IslandColors.textSecondary }
-
-    /// Tertiary whisper text color for timestamps and hints.
-    public var textTertiary: Color { IslandColors.textTertiary }
-}
-
-// MARK: - 1.0 Commercial Control Tokens (Quick Controls, Status Pill, File Actions)
-
-/// Precision tokens for System quick-control bar (volume slider, Keep Awake, screenshot),
-/// Expanded right-wing status pill, and Shelf file card inline action buttons.
-public enum IslandControlTokens {
-    // System quick-control bar
-    public static let quickControlBarHeight: CGFloat = 34
-    public static let volumeTrackHeight: CGFloat = 5
-    public static let volumeThumbDiameter: CGFloat = 13
-    public static let volumeMutedTrack = Color(hex: 0xFFEAF2, opacity: 0.10)
-
-    public static var volumeFillGradient: LinearGradient {
-        LinearGradient(
-            colors: [
-                IslandColors.deepBerryGlow,
-                IslandColors.roseQuartz,
-                IslandColors.sakuraVelvet
-            ],
-            startPoint: .leading,
-            endPoint: .trailing
-        )
+    public var textPrimary: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0xF8FAFC)
+        case .braunHardware: return Color(hex: 0xF5F2EB)
+        case .glacierAurora: return Color(hex: 0xF0F9FF)
+        case .kyotoMatcha: return Color(hex: 0xF4F2EA)
+        case .cyberCobalt: return Color(hex: 0xF1F5FF)
+        case .midnightRose: return Color(hex: 0xFAF5F7)
+        }
     }
 
-    public static let keepAwakeActiveFill = IslandColors.roseQuartz.opacity(0.18)
-    public static let keepAwakeActiveBorder = IslandColors.sakuraVelvet.opacity(0.42)
-    public static let keepAwakeGlow = IslandColors.roseQuartz.opacity(0.28)
-    public static let actionCapsuleFill = Color(hex: 0xFFF5F8, opacity: 0.062)
-    public static let actionCapsuleHoverFill = Color(hex: 0xFFF0F5, opacity: 0.115)
+    public var textSecondary: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0x94A3B8)
+        case .braunHardware: return Color(hex: 0xA8A29E)
+        case .glacierAurora: return Color(hex: 0x93C5DF)
+        case .kyotoMatcha: return Color(hex: 0x9FB0A5)
+        case .cyberCobalt: return Color(hex: 0x9CA7CC)
+        case .midnightRose: return Color(hex: 0xB3A4AB)
+        }
+    }
+
+    public var textTertiary: Color {
+        switch self {
+        case .titaniumGlass: return Color(hex: 0x64748B)
+        case .braunHardware: return Color(hex: 0x78716C)
+        case .glacierAurora: return Color(hex: 0x5E8AA6)
+        case .kyotoMatcha: return Color(hex: 0x687A6F)
+        case .cyberCobalt: return Color(hex: 0x68729A)
+        case .midnightRose: return Color(hex: 0x7A6C73)
+        }
+    }
+
+    /// Snapshot wallpaper backdrop stops tailored to preview each theme authentically.
+    public var snapshotWallpaperColors: [Color] {
+        switch self {
+        case .titaniumGlass: return [Color(hex: 0x0B0E14), Color(hex: 0x151B26), Color(hex: 0x0A0D12)]
+        case .braunHardware: return [Color(hex: 0x141311), Color(hex: 0x1E1C19), Color(hex: 0x100F0D)]
+        case .glacierAurora: return [Color(hex: 0x07131F), Color(hex: 0x0D2236), Color(hex: 0x06101B)]
+        case .kyotoMatcha: return [Color(hex: 0x0B130F), Color(hex: 0x14221B), Color(hex: 0x09100C)]
+        case .cyberCobalt: return [Color(hex: 0x0A0A1A), Color(hex: 0x151533), Color(hex: 0x080814)]
+        case .midnightRose: return [Color(hex: 0x0E0811), Color(hex: 0x1A0E18), Color(hex: 0x0B060D)]
+        }
+    }
+}
+
+// MARK: - Commercial Control Tokens
+
+/// Precision geometry tokens for System quick-control bar, status pill, and Shelf actions.
+public enum IslandControlTokens {
+    // System quick-control bar
+    public static let quickControlBarHeight: CGFloat = 35
+    public static let volumeTrackHeight: CGFloat = 4.5
+    public static let volumeThumbDiameter: CGFloat = 12.5
+    public static let volumeMutedTrack = Color(hex: 0xFFFFFF, opacity: 0.10)
+
+    public static func volumeFillGradient(for theme: IslandTheme) -> LinearGradient {
+        theme.horizontalAccentGradient
+    }
+
+    public static var volumeFillGradient: LinearGradient {
+        IslandTheme.defaultTheme.horizontalAccentGradient
+    }
+
+    public static let actionCapsuleFill = Color(hex: 0xFFFFFF, opacity: 0.055)
+    public static let actionCapsuleHoverFill = Color(hex: 0xFFFFFF, opacity: 0.105)
 
     // Expanded top-right wing live status pill
     public static let statusPillHeight: CGFloat = 24
     public static let statusPillHorizontalPadding: CGFloat = 9
-    public static let statusPillEmphasizedFill = IslandColors.roseQuartz.opacity(0.16)
-    public static let statusPillEmphasizedBorder = IslandColors.sakuraVelvet.opacity(0.38)
-    public static let statusPillIdleFill = Color(hex: 0xFFF5F8, opacity: 0.055)
-    public static let statusPillIdleBorder = IslandColors.hairlineSubtle
 
     // Shelf file card inline action buttons
     public static let fileActionButtonSize: CGFloat = 24
     public static let fileActionCornerRadius: CGFloat = 7
-    public static let fileActionIdleFill = Color(hex: 0xFFF5F8, opacity: 0.055)
-    public static let fileActionHoverFill = IslandColors.roseQuartz.opacity(0.18)
-    public static let fileActionHoverBorder = IslandColors.sakuraVelvet.opacity(0.36)
     public static let fileActionDestructiveHoverFill = IslandColors.statusCritical.opacity(0.20)
-    public static let fileActionDestructiveBorder = IslandColors.statusCritical.opacity(0.40)
+    public static let fileActionDestructiveBorder = IslandColors.statusCritical.opacity(0.42)
 }
 
 // MARK: - Dynamic Hardware Notch Protocol & Context
 
-/// Protocol satisfied by `HardwareNotchMetrics` (defined in Backend/Motion) or `NotchLayoutContext`.
 public protocol NotchMetricsProviding: Sendable {
     var width: CGFloat { get }
     var height: CGFloat { get }
@@ -264,7 +728,6 @@ public protocol NotchMetricsProviding: Sendable {
 
 extension HardwareNotchMetrics: NotchMetricsProviding {}
 
-/// Pure Design-layer hardware notch context for previews, defaults, and non-notch fallback calculations.
 public struct NotchLayoutContext: NotchMetricsProviding, Equatable, Hashable, Sendable {
     public let width: CGFloat
     public let height: CGFloat
@@ -286,7 +749,6 @@ public struct NotchLayoutContext: NotchMetricsProviding, Equatable, Hashable, Se
         self.cameraSafeWidth = cameraSafeWidth ?? (hasNotch ? max(0, width) + 20 : 0)
     }
 
-    /// Measured MacBook Air M5 (`Mac17,4`, 1710×1107 pt @2x) physical hardware notch specification.
     public static let macBookAirM5 = NotchLayoutContext(
         width: 185.0,
         height: 33.5,
@@ -295,7 +757,6 @@ public struct NotchLayoutContext: NotchMetricsProviding, Equatable, Hashable, Se
         cameraSafeWidth: 205.0
     )
 
-    /// Standard non-notch / external monitor graceful fallback.
     public static let noNotch = NotchLayoutContext(
         width: 0,
         height: 0,
@@ -305,42 +766,27 @@ public struct NotchLayoutContext: NotchMetricsProviding, Equatable, Hashable, Se
     )
 }
 
-/// High-level visual layout state used by `IslandLayout.dimensions(for:notch:)`.
 public enum IslandPresentationStyle: String, Sendable, Equatable, CaseIterable {
-    /// Resting collapsed state when no media or timer is active (hugs the hardware notch invisibly).
     case collapsedIdle
-    /// Resting collapsed state with active media or focus timer (extends symmetric left/right wings).
     case collapsedActive
-    /// Hover quick-preview state (content positioned cleanly below the physical notch).
     case peek
-    /// Full interactive control hub (split-wing top bar flanking the camera + below-notch content).
     case expanded
-    /// Collapsed transient HUD notification (positioned cleanly below the physical notch).
     case transientHUD
-    /// Magnetic drop target when dragging files near the top bezel.
     case dragHover
 }
 
 // MARK: - Precision Layout & Dimension Matrix
 
-/// Exact geometry specification for a single AuraIsland presentation state, including hardware notch safe zones.
 public struct IslandDimensions: Equatable, Hashable, Sendable {
-    /// Total frame width of `NotchIslandShape` (includes both left and right concave ears).
     public let width: CGFloat
-    /// Total frame height of `NotchIslandShape` from screen top edge (`y = 0`).
     public let height: CGFloat
-    /// Continuous bottom corner radius.
     public let bottomCornerRadius: CGFloat
-    /// Concave top ear radius where the island meets the screen top edge.
     public let topEarRadius: CGFloat
-    /// Safe content padding inside the total frame (clears concave ears and, when applicable, the top hardware notch).
     public let topPadding: CGFloat
     public let leadingPadding: CGFloat
     public let bottomPadding: CGFloat
     public let trailingPadding: CGFloat
-    /// Vertical height occupied by the physical hardware notch at the top (`33.5pt` on MBA M5, `0` on non-notch or collapsed wing content).
     public let topSafeInset: CGFloat
-    /// Horizontal center dead-zone width reserved exclusively for the physical camera (`205pt` on MBA M5, `0` on non-notch).
     public let cameraSafeWidth: CGFloat
 
     public init(
@@ -367,35 +813,29 @@ public struct IslandDimensions: Equatable, Hashable, Sendable {
         self.cameraSafeWidth = cameraSafeWidth
     }
 
-    /// Inner obsidian body width excluding left and right top concave ears.
     public var innerWidth: CGFloat {
         max(0, width - topEarRadius * 2)
     }
 
-    /// Exact width of each symmetric side wing flanking `cameraSafeWidth` inside `innerWidth`.
     public var wingWidth: CGFloat {
         guard cameraSafeWidth > 0 else { return 0 }
         return max(0, (innerWidth - cameraSafeWidth) * 0.5)
     }
 
-    /// Usable content width inside each side wing after subtracting outer inner-wall padding.
     public var usableWingWidth: CGFloat {
         guard wingWidth > 0 else { return 0 }
         let outerWallMargin = max(0, leadingPadding - topEarRadius)
         return max(0, wingWidth - outerWallMargin)
     }
 
-    /// Whether this layout is actively adapting around a physical camera notch.
     public var hasHardwareNotch: Bool {
         cameraSafeWidth > 0
     }
 
-    /// Convenience `CGSize` for `.frame(width:height:)`.
     public var size: CGSize {
         CGSize(width: width, height: height)
     }
 
-    /// Safe `EdgeInsets` for SwiftUI `.padding(...)`.
     public var contentPadding: EdgeInsets {
         EdgeInsets(
             top: topPadding,
@@ -406,24 +846,13 @@ public struct IslandDimensions: Equatable, Hashable, Sendable {
     }
 }
 
-/// Authoritative size matrix and dynamic hardware-notch layout calculator for AuraIsland.
 public enum IslandLayout {
-    // MARK: - Hardware Notch Geometry Constants
-
-    /// Bottom corner radius matching the physical MacBook Air/Pro hardware notch curvature.
     public static let hardwareNotchBottomRadius: CGFloat = 10.5
-    /// Concave top ear radius in collapsed hardware-notch mode.
     public static let hardwareNotchTopEarRadius: CGFloat = 10.0
-    /// Horizontal outer margin inside each split-wing header side in Expanded mode.
     public static let splitHeaderWingPadding: CGFloat = 14.0
-    /// Vertical breathing gap between the hardware notch bottom and below-notch content.
     public static let belowNotchContentGap: CGFloat = 5.0
-    /// Vertical breathing gap between the Expanded split-wing header and main tab body.
     public static let expandedHeaderBottomGap: CGFloat = 8.5
 
-    // MARK: - Dynamic Hardware-Notch Layout Calculator
-
-    /// Computes exact notch-aware dimensions for any `NotchMetricsProviding` (including `HardwareNotchMetrics`).
     public static func dimensions(
         for style: IslandPresentationStyle,
         notch: any NotchMetricsProviding
@@ -437,8 +866,6 @@ public enum IslandLayout {
         )
     }
 
-    /// Computes exact notch-aware dimensions from raw screen hardware notch measurements.
-    /// Automatically falls back to refined non-notch pill geometry when `hasNotch == false`.
     public static func dimensions(
         for style: IslandPresentationStyle,
         notchWidth: CGFloat,
@@ -514,7 +941,7 @@ public enum IslandLayout {
             return IslandDimensions(
                 width: totalWidth,
                 height: totalHeight,
-                bottomCornerRadius: 34,
+                bottomCornerRadius: 32,
                 topEarRadius: ear,
                 topPadding: hNotch + expandedHeaderBottomGap,
                 leadingPadding: ear + 16,
@@ -525,8 +952,6 @@ public enum IslandLayout {
             )
 
         case .transientHUD:
-            // Pure horizontal notch-height expansion (33.5pt flush with physical MacBook Air M5 notch):
-            // Expands symmetrically left & right of the 205pt camera void with ZERO downward drop over app windows!
             let ear = hardwareNotchTopEarRadius
             let wingSpan: CGFloat = 141.5
             let totalWidth = safeCamera + wingSpan * 2 + ear * 2
@@ -576,20 +1001,13 @@ public enum IslandLayout {
                 bottomPadding: 4,
                 trailingPadding: 18
             )
-        case .collapsedActive:
-            return collapsed
-        case .peek:
-            return peek
-        case .expanded:
-            return expanded
-        case .transientHUD:
-            return transientHUD
-        case .dragHover:
-            return dragHover
+        case .collapsedActive: return collapsed
+        case .peek: return peek
+        case .expanded: return expanded
+        case .transientHUD: return transientHUD
+        case .dragHover: return dragHover
         }
     }
-
-    // MARK: - Non-Notch Baseline Presets
 
     public static let collapsed = IslandDimensions(
         width: 248,
@@ -616,7 +1034,7 @@ public enum IslandLayout {
     public static let expanded = IslandDimensions(
         width: 520,
         height: 228,
-        bottomCornerRadius: 34,
+        bottomCornerRadius: 32,
         topEarRadius: 18,
         topPadding: 14,
         leadingPadding: 36,
@@ -646,17 +1064,11 @@ public enum IslandLayout {
         trailingPadding: 28
     )
 
-    /// Recommended hosting NSPanel canvas size (leaves generous margin for 604×266 hardware-notch
-    /// expanded mode + 360° directional liquid pull + floating HUD below + ambient glow and shadows).
     public static let panelCanvasSize = CGSize(width: 740, height: 396)
-
-    /// Center safe gap reference in non-notch collapsed mode.
     public static let collapsedNotchCenterGap: CGFloat = 112
-
-    /// Standard component sizes for crisp cross-view consistency.
     public static let collapsedArtworkSize: CGFloat = 22
     public static let peekArtworkSize: CGFloat = 40
-    public static let expandedArtworkSize: CGFloat = 84
+    public static let expandedArtworkSize: CGFloat = 86
     public static let headerBarHeight: CGFloat = 33.5
     public static let timerRingDiameter: CGFloat = 116
     public static let batteryRingDiameter: CGFloat = 72
@@ -688,31 +1100,26 @@ public enum IslandRadius {
 }
 
 public enum IslandStroke {
-    /// Razor-thin obsidian rim highlight width.
     public static let rimWidth: CGFloat = 0.75
-    /// Standard inner glass card hairline width.
-    public static let hairlineWidth: CGFloat = 0.75
-    /// Active emphasis ring / progress track thickness.
+    public static let hairlineWidth: CGFloat = 0.65
     public static let progressRingWidth: CGFloat = 6.0
-    /// Compact metric ring (battery) thickness.
     public static let miniRingWidth: CGFloat = 5.0
-    /// Dashed drop-zone stroke style.
     public static var dropZoneStyle: StrokeStyle {
-        StrokeStyle(lineWidth: 1.2, lineCap: .round, dash: [5, 4])
+        StrokeStyle(lineWidth: 1.15, lineCap: .round, dash: [5, 4])
     }
 }
 
 public enum IslandShadow {
-    public static let contactColor = Color.black.opacity(0.48)
+    public static let contactColor = Color.black.opacity(0.50)
     public static let contactRadius: CGFloat = 10
     public static let contactY: CGFloat = 4
 
-    public static let ambientColor = Color.black.opacity(0.36)
+    public static let ambientColor = Color.black.opacity(0.38)
     public static let ambientRadius: CGFloat = 28
     public static let ambientY: CGFloat = 12
 
     public static let haloOpacityRest: Double = 0.14
-    public static let haloOpacityActive: Double = 0.24
+    public static let haloOpacityActive: Double = 0.22
     public static let haloRadius: CGFloat = 26
 }
 
@@ -724,7 +1131,7 @@ public enum IslandTypography {
     }
 
     public static var heroTitle: Font {
-        .system(size: 15, weight: .semibold, design: .default)
+        .system(size: 15.5, weight: .semibold, design: .default)
     }
 
     public static var sectionTitle: Font {
@@ -744,7 +1151,7 @@ public enum IslandTypography {
     }
 
     public static var monoValue: Font {
-        .system(size: 12, weight: .semibold, design: .monospaced)
+        .system(size: 12.5, weight: .semibold, design: .monospaced)
     }
 
     public static var monoMicro: Font {
@@ -752,7 +1159,7 @@ public enum IslandTypography {
     }
 }
 
-// MARK: - Reusable Design Surface Modifiers
+// MARK: - Reusable Theme-Aware Design Surface Modifiers
 
 public extension View {
     /// Applies tabular monospaced digits so timers, percentages, and scrubbers never jitter.
@@ -760,71 +1167,74 @@ public extension View {
         self.monospacedDigit()
     }
 
-    /// Elevated velvet-obsidian glass surface used for internal cards (system metrics, shelf files, controls).
+    /// Clean, anti-clutter elevated glass surface for internal cards (adapts material, corner radius & sheen per theme).
     func islandCardSurface(
-        theme: IslandTheme = .midnightRose,
+        theme: IslandTheme = .defaultTheme,
         cornerRadius: CGFloat = IslandRadius.card,
         isHighlighted: Bool = false
     ) -> some View {
-        let shape = SquircleCardShape(cornerRadius: cornerRadius)
+        let effectiveRadius = cornerRadius * theme.cardRadiusScale
+        let shape = SquircleCardShape(cornerRadius: effectiveRadius)
         return self
             .background(
                 ZStack {
-                    shape.fill(isHighlighted ? theme.surfaceTint : IslandColors.obsidianElevated)
+                    shape.fill(isHighlighted ? theme.cardHoverFill : theme.cardFill)
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                IslandColors.champagneBlush.opacity(isHighlighted ? 0.065 : 0.032),
+                                theme.topSpecularHighlight.opacity(isHighlighted ? 1.35 : 0.85),
                                 Color.clear
                             ],
                             startPoint: .top,
-                            endPoint: .bottom
+                            endPoint: .center
                         )
                     )
                 }
             )
             .overlay(
                 shape.strokeBorder(
-                    isHighlighted ? theme.pillBorder : IslandColors.hairlineSubtle,
+                    isHighlighted ? theme.pillBorder.opacity(0.85) : theme.hairlineSubtle,
                     lineWidth: IslandStroke.hairlineWidth
                 )
             )
             .clipShape(shape)
     }
 
-    /// Tactile pill / capsule button surface for tabs, timer presets, and action chips.
+    /// Tactile pill / capsule button surface for tabs, filters, and action chips.
     func islandPillSurface(
-        theme: IslandTheme = .midnightRose,
+        theme: IslandTheme = .defaultTheme,
         isActive: Bool = false
     ) -> some View {
         let shape = CapsulePillShape()
         return self
             .background(
-                shape.fill(isActive ? theme.surfaceTint : IslandColors.obsidianElevated)
+                shape.fill(isActive ? theme.surfaceTint : theme.cardFill)
             )
             .overlay(
                 shape.strokeBorder(
-                    isActive ? theme.pillBorder : IslandColors.hairlineSubtle,
+                    isActive ? theme.pillBorder : Color.clear,
                     lineWidth: IslandStroke.hairlineWidth
                 )
             )
             .clipShape(shape)
     }
 
-    /// Unified velvet-obsidian bar surface for the System tab quick-control strip (volume, Keep Awake, screenshot).
+    /// Unified sleek control dock surface for the System tab bottom strip.
     func islandControlBarSurface(
+        theme: IslandTheme = .defaultTheme,
         isHighlighted: Bool = false,
         cornerRadius: CGFloat = IslandRadius.controlBar
     ) -> some View {
-        let shape = SquircleCardShape(cornerRadius: cornerRadius)
+        let effectiveRadius = cornerRadius * theme.cardRadiusScale
+        let shape = SquircleCardShape(cornerRadius: effectiveRadius)
         return self
             .background(
                 ZStack {
-                    shape.fill(isHighlighted ? IslandTheme.midnightRose.surfaceTint : IslandControlTokens.actionCapsuleFill)
+                    shape.fill(isHighlighted ? theme.surfaceTint : theme.cardFill)
                     shape.fill(
                         LinearGradient(
                             colors: [
-                                IslandColors.champagneBlush.opacity(0.035),
+                                theme.topSpecularHighlight.opacity(0.75),
                                 Color.clear
                             ],
                             startPoint: .top,
@@ -835,7 +1245,7 @@ public extension View {
             )
             .overlay(
                 shape.strokeBorder(
-                    isHighlighted ? IslandTheme.midnightRose.pillBorder : IslandColors.hairlineSubtle,
+                    isHighlighted ? theme.pillBorder : theme.hairlineSubtle,
                     lineWidth: IslandStroke.hairlineWidth
                 )
             )
@@ -843,58 +1253,68 @@ public extension View {
     }
 
     /// Refined toggle / action pill surface for Keep Awake and quick-screenshot controls.
-    func islandQuickTogglePill(isActive: Bool) -> some View {
+    func islandQuickTogglePill(
+        theme: IslandTheme = .defaultTheme,
+        isActive: Bool
+    ) -> some View {
         let shape = CapsulePillShape()
         return self
             .background(
-                shape.fill(isActive ? IslandControlTokens.keepAwakeActiveFill : IslandControlTokens.actionCapsuleFill)
+                shape.fill(isActive ? theme.surfaceTint : theme.cardFill)
             )
             .overlay(
                 shape.strokeBorder(
-                    isActive ? IslandControlTokens.keepAwakeActiveBorder : IslandColors.hairlineSubtle,
+                    isActive ? theme.pillBorder : theme.hairlineSubtle,
                     lineWidth: IslandStroke.hairlineWidth
                 )
             )
             .shadow(
-                color: isActive ? IslandControlTokens.keepAwakeGlow : .clear,
-                radius: isActive ? 8 : 0,
+                color: isActive ? theme.primaryAccent.opacity(0.22 * theme.haloOpacityScale) : .clear,
+                radius: isActive ? 7 : 0,
                 x: 0,
                 y: 0
             )
             .clipShape(shape)
     }
 
-    /// Compact live status pill surface for the Expanded right-wing header (Keep Awake badge / battery / clock).
-    func islandStatusPillSurface(isEmphasized: Bool = false) -> some View {
+    /// Compact live status pill surface for the Expanded right-wing header.
+    /// Quiet borderless pill at rest; crisp theme-lit highlight when emphasized.
+    func islandStatusPillSurface(
+        theme: IslandTheme = .defaultTheme,
+        isEmphasized: Bool = false
+    ) -> some View {
         let shape = CapsulePillShape()
         return self
             .frame(height: IslandControlTokens.statusPillHeight)
             .background(
-                shape.fill(isEmphasized ? IslandControlTokens.statusPillEmphasizedFill : IslandControlTokens.statusPillIdleFill)
+                shape.fill(isEmphasized ? theme.surfaceTint : theme.headerTrackFill)
             )
             .overlay(
                 shape.strokeBorder(
-                    isEmphasized ? IslandControlTokens.statusPillEmphasizedBorder : IslandControlTokens.statusPillIdleBorder,
+                    isEmphasized ? theme.pillBorder : Color.clear,
                     lineWidth: IslandStroke.hairlineWidth
                 )
             )
             .clipShape(shape)
     }
 
-    /// Compact 24×24 tactile squircle surface for inline Shelf file card actions (copy, reveal, remove).
+    /// Frameless-at-rest 24×24 tactile squircle surface for inline file/todo row actions.
+    /// Eliminates tiny nested box clutter at rest and illuminates crisply on hover.
     func islandFileActionButtonSurface(
+        theme: IslandTheme = .defaultTheme,
         isHovered: Bool = false,
         isDestructive: Bool = false
     ) -> some View {
-        let shape = SquircleCardShape(cornerRadius: IslandControlTokens.fileActionCornerRadius)
+        let effectiveRadius = IslandControlTokens.fileActionCornerRadius * theme.cardRadiusScale
+        let shape = SquircleCardShape(cornerRadius: effectiveRadius)
         let fill: Color
         let border: Color
         if isHovered {
-            fill = isDestructive ? IslandControlTokens.fileActionDestructiveHoverFill : IslandControlTokens.fileActionHoverFill
-            border = isDestructive ? IslandControlTokens.fileActionDestructiveBorder : IslandControlTokens.fileActionHoverBorder
+            fill = isDestructive ? IslandControlTokens.fileActionDestructiveHoverFill : theme.surfaceTint
+            border = isDestructive ? IslandControlTokens.fileActionDestructiveBorder : theme.pillBorder
         } else {
-            fill = IslandControlTokens.fileActionIdleFill
-            border = IslandColors.hairlineSubtle
+            fill = Color.clear
+            border = Color.clear
         }
         return self
             .frame(width: IslandControlTokens.fileActionButtonSize, height: IslandControlTokens.fileActionButtonSize)
@@ -903,14 +1323,15 @@ public extension View {
             .clipShape(shape)
     }
 
-    /// Applies the dual-layer obsidian physical elevation shadow + restrained Midnight Rose deep-berry ambient glow.
-    /// In collapsed hardware-notch resting state, pass `glowIntensity: 0` to stay 100% flush with the hardware bezel.
+    /// Dual-layer obsidian physical elevation shadow + restrained theme-tuned ambient glow.
     func islandElevationShadow(
-        theme: IslandTheme = .midnightRose,
+        theme: IslandTheme = .defaultTheme,
         isExpanded: Bool = false,
         glowIntensity: Double = 1.0
     ) -> some View {
-        let haloAlpha = (isExpanded ? IslandShadow.haloOpacityActive : IslandShadow.haloOpacityRest) * glowIntensity
+        let haloAlpha = (isExpanded ? IslandShadow.haloOpacityActive : IslandShadow.haloOpacityRest)
+            * glowIntensity
+            * theme.haloOpacityScale
         return self
             .shadow(
                 color: theme.glowColor.opacity(haloAlpha),

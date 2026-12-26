@@ -12,7 +12,7 @@ public struct PeekIslandView: View {
         self.dimensions = dimensions ?? store.currentDimensions
     }
 
-    private var theme: IslandTheme { .midnightRose }
+    private var theme: IslandTheme { store.currentTheme }
     private var track: MediaTrack { store.media.currentTrack }
     private var hasActiveMedia: Bool { store.media.hasActiveTrack }
 
@@ -123,7 +123,7 @@ public struct PeekIslandView: View {
                 .foregroundStyle(theme.textPrimary)
                 .padding(.horizontal, 11)
                 .frame(height: 26)
-                .islandPillSurface(isActive: true)
+                .islandPillSurface(theme: theme, isActive: true)
             }
             .buttonStyle(IslandPressButtonStyle())
         }
@@ -138,7 +138,8 @@ public struct PeekIslandView: View {
                 size: artSize,
                 cornerRadius: IslandRadius.small,
                 isPlaying: store.media.isPlaying,
-                showGloss: true
+                showGloss: true,
+                theme: theme
             )
 
             VStack(alignment: .leading, spacing: 2.5) {
@@ -174,7 +175,8 @@ public struct PeekIslandView: View {
                     bpm: track.bpmHint,
                     seed: track.palette.seed,
                     isPausedTimeline: store.isSnapshotMode || store.mode != .peek,
-                    staticPhase: store.isSnapshotMode ? 2.85 : nil
+                    staticPhase: store.isSnapshotMode ? 2.85 : nil,
+                    usesSegmentedBars: theme.usesSegmentedBars
                 )
                 .frame(width: 24, height: 16)
 
@@ -183,15 +185,11 @@ public struct PeekIslandView: View {
                 } label: {
                     Image(systemName: store.media.isPlaying ? "pause.fill" : "play.fill")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(theme.textPrimary)
+                        .foregroundStyle(theme.primaryButtonForeground)
                         .frame(width: 28, height: 28)
                         .background(
                             Circle()
-                                .fill(IslandColors.obsidianElevatedHover)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(IslandColors.hairlineMedium, lineWidth: 0.75)
-                                )
+                                .fill(theme.primaryButtonGradient)
                         )
                 }
                 .buttonStyle(IslandPressButtonStyle())
@@ -206,11 +204,7 @@ public struct PeekIslandView: View {
                         .frame(width: 24, height: 24)
                         .background(
                             Circle()
-                                .fill(IslandColors.obsidianElevated)
-                                .overlay(
-                                    Circle()
-                                        .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.75)
-                                )
+                                .fill(theme.cardFill)
                         )
                 }
                 .buttonStyle(IslandPressButtonStyle())

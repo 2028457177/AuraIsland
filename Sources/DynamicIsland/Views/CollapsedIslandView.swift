@@ -15,7 +15,7 @@ public struct CollapsedIslandView: View {
         self.dimensions = dimensions ?? store.currentDimensions
     }
 
-    private var theme: IslandTheme { .midnightRose }
+    private var theme: IslandTheme { store.currentTheme }
     private var isMediaPlaying: Bool { store.media.hasActiveTrack && store.media.isPlaying }
 
     public var body: some View {
@@ -70,7 +70,8 @@ public struct CollapsedIslandView: View {
                 size: IslandLayout.collapsedArtworkSize,
                 cornerRadius: IslandRadius.micro,
                 isPlaying: true,
-                showGloss: true
+                showGloss: true,
+                theme: theme
             )
         } else if !store.shelf.isEmpty {
             Image(systemName: "tray.full.fill")
@@ -97,7 +98,8 @@ public struct CollapsedIslandView: View {
                 bpm: store.media.currentTrack.bpmHint,
                 seed: store.media.currentTrack.palette.seed,
                 isPausedTimeline: store.isSnapshotMode || store.mode != .collapsed,
-                staticPhase: store.isSnapshotMode ? 2.35 : nil
+                staticPhase: store.isSnapshotMode ? 2.35 : nil,
+                usesSegmentedBars: theme.usesSegmentedBars
             )
             .frame(width: 24, height: 15)
         } else if !store.shelf.isEmpty {

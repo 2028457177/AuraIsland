@@ -22,7 +22,7 @@ public struct DynamicIslandRootView: View {
         self.usePanelCanvasFrame = usePanelCanvasFrame
     }
 
-    private var theme: IslandTheme { .midnightRose }
+    private var theme: IslandTheme { store.currentTheme }
     private var dimensions: IslandDimensions { store.currentDimensions }
     private var isExpanded: Bool { store.mode == .expanded }
     private var showsDragBanner: Bool { store.isDraggingFile && !isExpanded }
@@ -91,15 +91,15 @@ public struct DynamicIslandRootView: View {
         let isFlushNotchBar = showsCollapsed || isHorizontalNotchHUD
 
         let activeSurfaceOpacity: Double = isFlushNotchBar ? 0.0 : 1.0
-        let collapsedRimOpacity: Double = ((showsCollapsed && !isSilentNotchIdle) || isHorizontalNotchHUD) ? 0.78 : 0.0
-        let activeRimOpacity: Double = isFlushNotchBar ? 0.0 : (store.isHovering || isExpanded ? 0.94 : 0.76)
+        let collapsedRimOpacity: Double = ((showsCollapsed && !isSilentNotchIdle) || isHorizontalNotchHUD) ? 0.72 : 0.0
+        let activeRimOpacity: Double = isFlushNotchBar ? 0.0 : (store.isHovering || isExpanded ? 0.96 : 0.76)
         let auroraOpacity: Double = isFlushNotchBar
             ? 0.0
-            : (store.isDraggingFile ? 0.80 : (isExpanded ? 0.50 : (store.isHovering ? 0.56 : 0.36)))
-        let shimmerOpacity: Double = isFlushNotchBar ? 0.0 : (isExpanded ? 0.042 : 0.055)
+            : ((store.isDraggingFile ? 0.75 : (isExpanded ? 0.44 : (store.isHovering ? 0.48 : 0.30))) * theme.auroraOpacityScale)
+        let shimmerOpacity: Double = isFlushNotchBar ? 0.0 : ((isExpanded ? 0.036 : 0.048) * theme.shimmerOpacityScale)
         let haloOpacity: Double = isFlushNotchBar
             ? 0.0
-            : (isExpanded ? 0.22 : (store.isDraggingFile ? 0.28 : 0.14))
+            : ((isExpanded ? 0.20 : (store.isDraggingFile ? 0.26 : 0.12)) * theme.haloOpacityScale)
 
         // Exact pure #000000 hardware top band height so ZERO shimmer, gradient, or rose bloom ever leaks
         // into the physical MacBook Air M5 notch zone above the workspace deck.
@@ -123,17 +123,33 @@ public struct DynamicIslandRootView: View {
             shape
                 .fill(IslandColors.hardwareBlack)
 
-            // 2. Permanent velvet Midnight Rose obsidian depth layer (strictly masked below hardware top band)
+            // 2. Permanent theme-tuned obsidian/material depth layer (strictly masked below hardware top band)
             shape
-                .fill(IslandColors.obsidianBodyGradient)
+                .fill(theme.bodyGradient)
                 .mask(belowNotchMask)
                 .opacity(activeSurfaceOpacity)
 
-            // 3. Permanent lower rose-berry internal light pool (flows 1.4× toward drag vector, strictly below top band)
+            // 3. Permanent theme-tuned internal light pool + subtle bottom optical caustic bounce
             internalAtmosphereOverlay(dimensions: dim, pullX: pullX, pullY: pullY)
                 .mask(belowNotchMask)
                 .opacity(activeSurfaceOpacity)
                 .clipShape(shape)
+
+            // 3b. Razor-tight bottom-edge optical caustic bounce (subtle blown-glass depth without fogging the floor)
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0.0),
+                    .init(color: .clear, location: 0.89),
+                    .init(color: theme.bottomCausticColor.opacity(0.45), location: 0.965),
+                    .init(color: theme.bottomCausticColor.opacity(0.80), location: 1.0)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .mask(belowNotchMask)
+            .opacity(activeSurfaceOpacity * (isExpanded ? 0.80 : 0.40))
+            .clipShape(shape)
+            .allowsHitTesting(false)
 
             // 4. Permanent champagne-rose specular shimmer (strictly masked below hardware top band)
             Color.clear
@@ -257,6 +273,7 @@ public struct DynamicIslandRootView: View {
         .animation(IslandPhysics.hudPopSpring, value: store.transientHUD)
         .animation(IslandPhysics.peekSpring, value: store.isDraggingFile)
         .animation(IslandPhysics.collapseSpring, value: store.hasCollapsedActivity)
+        .animation(.easeInOut(duration: 0.28), value: store.currentTheme)
     }
 
     // MARK: - Locked-Intrinsic-Size Child Content Layers
@@ -340,26 +357,26 @@ public struct DynamicIslandRootView: View {
 
     @ViewBuilder
     private func internalAtmosphereOverlay(dimensions dim: IslandDimensions, pullX: CGFloat, pullY: CGFloat) -> some View {
-        // Liquid light pool shifts 1.4× toward the drag vector so glowing rose atmosphere sloshes inside the obsidian glass.
         let flowX = 0.5 + (dim.width > 1 ? (pullX / dim.width) * 1.45 : 0)
-        let flowY = 1.12 + (dim.height > 1 ? (pullY / dim.height) * 0.75 : 0)
+        let flowY = 1.15 + (dim.height > 1 ? (pullY / dim.height) * 0.75 : 0)
+        let intensity = theme.atmosphereIntensity
 
         ZStack {
             RadialGradient(
                 colors: [
-                    IslandColors.deepBerryGlow.opacity(isExpanded ? 0.18 : 0.11),
-                    IslandColors.roseQuartz.opacity(isExpanded ? 0.075 : 0.035),
+                    theme.deepAccent.opacity((isExpanded ? 0.17 : 0.10) * intensity),
+                    theme.primaryAccent.opacity((isExpanded ? 0.065 : 0.03) * intensity),
                     Color.clear
                 ],
                 center: UnitPoint(x: flowX, y: flowY),
                 startRadius: 8,
-                endRadius: dim.width * 0.46
+                endRadius: dim.width * 0.48
             )
 
             RadialGradient(
                 colors: [
-                    IslandColors.roseQuartz.opacity(0.24),
-                    IslandColors.sakuraVelvet.opacity(0.09),
+                    theme.primaryAccent.opacity(0.22),
+                    theme.secondaryAccent.opacity(0.08),
                     Color.clear
                 ],
                 center: UnitPoint(x: 0.5, y: 0.78),
@@ -371,9 +388,6 @@ public struct DynamicIslandRootView: View {
         .allowsHitTesting(false)
     }
 
-    /// Twin-zone file drop selector presented whenever the user drags files near the Dynamic Island:
-    /// - Left zone: **暂存台** (stash into persistent shelf)
-    /// - Right zone: **隔空投送** (immediately launch native macOS AirDrop)
     private func dragHoverBanner(dimensions dim: IslandDimensions) -> some View {
         HStack(spacing: 10) {
             dualDropTargetCard(
@@ -381,8 +395,8 @@ public struct DynamicIslandRootView: View {
                 subtitle: "随时拖出或 ⌘V 复制",
                 symbol: interaction.isStashZoneTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill",
                 isTargeted: interaction.isStashZoneTargeted,
-                accent: IslandColors.roseQuartz,
-                highlightAccent: IslandColors.sakuraVelvet
+                accent: theme.primaryAccent,
+                highlightAccent: theme.secondaryAccent
             )
             .modifier(
                 ConditionalFileDropModifier(
@@ -399,8 +413,8 @@ public struct DynamicIslandRootView: View {
                 subtitle: "直接发送至附近设备",
                 symbol: "dot.radiowaves.left.and.right",
                 isTargeted: interaction.isAirDropZoneTargeted,
-                accent: IslandColors.champagneBlush,
-                highlightAccent: IslandColors.roseQuartz
+                accent: theme.secondaryAccent,
+                highlightAccent: theme.tertiaryAccent
             )
             .modifier(
                 ConditionalFileDropModifier(
@@ -424,21 +438,21 @@ public struct DynamicIslandRootView: View {
         accent: Color,
         highlightAccent: Color
     ) -> some View {
-        let cardShape = SquircleCardShape(cornerRadius: 16)
+        let cardShape = SquircleCardShape(cornerRadius: 15 * theme.cardRadiusScale)
         return HStack(spacing: 10) {
             ZStack {
                 Circle()
-                    .fill(accent.opacity(isTargeted ? 0.28 : 0.16))
-                    .frame(width: 36, height: 36)
+                    .fill(accent.opacity(isTargeted ? 0.26 : 0.14))
+                    .frame(width: 34, height: 34)
                     .overlay(
                         Circle()
-                            .strokeBorder(accent.opacity(isTargeted ? 0.72 : 0.36), lineWidth: 0.8)
+                            .strokeBorder(accent.opacity(isTargeted ? 0.65 : 0.30), lineWidth: 0.75)
                     )
 
                 Image(systemName: symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(isTargeted ? IslandColors.textPrimary : accent)
-                    .shadow(color: highlightAccent.opacity(0.60), radius: 5, x: 0, y: 0)
+                    .font(.system(size: 14.5, weight: .semibold))
+                    .foregroundStyle(isTargeted ? theme.textPrimary : accent)
+                    .shadow(color: highlightAccent.opacity(0.45), radius: 4, x: 0, y: 0)
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -448,7 +462,7 @@ public struct DynamicIslandRootView: View {
                     .lineLimit(1)
                 Text(subtitle)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(isTargeted ? IslandColors.champagneBlush : theme.textSecondary)
+                    .foregroundStyle(isTargeted ? theme.tertiaryAccent : theme.textSecondary)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -457,30 +471,26 @@ public struct DynamicIslandRootView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             ZStack {
-                cardShape.fill(
-                    isTargeted
-                        ? accent.opacity(0.18)
-                        : Color(hex: 0xFFF5F8, opacity: 0.05)
-                )
+                cardShape.fill(isTargeted ? accent.opacity(0.16) : theme.cardFill)
                 RadialGradient(
                     colors: [
-                        accent.opacity(isTargeted ? 0.22 : 0.07),
+                        accent.opacity(isTargeted ? 0.20 : 0.06),
                         Color.clear
                     ],
                     center: .leading,
                     startRadius: 2,
-                    endRadius: 100
+                    endRadius: 96
                 )
                 .clipShape(cardShape)
             }
         )
         .overlay(
             cardShape.stroke(
-                isTargeted ? accent.opacity(0.85) : IslandColors.hairlineMedium,
+                isTargeted ? accent.opacity(0.82) : theme.hairlineMedium,
                 style: IslandStroke.dropZoneStyle
             )
         )
-        .scaleEffect(isTargeted ? 1.03 : 1.0)
+        .scaleEffect(isTargeted ? 1.025 : 1.0)
         .animation(IslandPhysics.microSpring, value: isTargeted)
     }
 

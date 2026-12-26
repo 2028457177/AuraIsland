@@ -126,6 +126,7 @@ public struct AudioVisualizerView: View {
     public let seed: Int
     public let isPausedTimeline: Bool
     public let staticPhase: TimeInterval?
+    public let usesSegmentedBars: Bool
 
     public init(
         isPlaying: Bool,
@@ -134,15 +135,17 @@ public struct AudioVisualizerView: View {
         bpm: Double = 108,
         seed: Int = 17,
         isPausedTimeline: Bool = false,
-        staticPhase: TimeInterval? = nil
+        staticPhase: TimeInterval? = nil,
+        usesSegmentedBars: Bool = false
     ) {
         self.isPlaying = isPlaying
-        self.colors = colors.isEmpty ? IslandTheme.midnightRose.swatchColors : colors
+        self.colors = colors.isEmpty ? IslandTheme.defaultTheme.swatchColors : colors
         self.style = style
         self.bpm = bpm
         self.seed = seed
         self.isPausedTimeline = isPausedTimeline
         self.staticPhase = staticPhase
+        self.usesSegmentedBars = usesSegmentedBars
     }
 
     public var body: some View {
@@ -178,16 +181,19 @@ public struct AudioVisualizerView: View {
             HStack(alignment: .center, spacing: style.barSpacing) {
                 ForEach(0..<levels.count, id: \.self) { index in
                     let height = max(2.5, maxH * levels[index])
-                    Capsule(style: .continuous)
-                        .fill(gradient)
-                        .frame(width: style.barWidth, height: height)
-                        .opacity(isPlaying ? (0.78 + Double(levels[index]) * 0.22) : 0.42)
-                        .shadow(
-                            color: (colors.first ?? .white).opacity(isPlaying ? 0.35 : 0.0),
-                            radius: style.glowRadius,
-                            x: 0,
-                            y: 0
-                        )
+                    RoundedRectangle(
+                        cornerRadius: usesSegmentedBars ? 1.0 : (style.barWidth ?? 3.0) * 0.5,
+                        style: .continuous
+                    )
+                    .fill(gradient)
+                    .frame(width: style.barWidth, height: height)
+                    .opacity(isPlaying ? (0.78 + Double(levels[index]) * 0.22) : 0.42)
+                    .shadow(
+                        color: (colors.first ?? .white).opacity(isPlaying ? (usesSegmentedBars ? 0.18 : 0.32) : 0.0),
+                        radius: style.glowRadius,
+                        x: 0,
+                        y: 0
+                    )
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)

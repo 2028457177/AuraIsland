@@ -15,12 +15,12 @@ public struct SnapshotGalleryView: View {
         self.canvasSize = canvasSize
     }
 
-    private var theme: IslandTheme { .midnightRose }
+    private var theme: IslandTheme { store.currentTheme }
     private var notch: HardwareNotchMetrics { store.notchMetrics }
 
     public var body: some View {
         ZStack(alignment: .top) {
-            midnightRoseWallpaper
+            themedWallpaper
             macOSMenuBar
             DynamicIslandRootView(store: store, usePanelCanvasFrame: false)
 
@@ -37,36 +37,29 @@ public struct SnapshotGalleryView: View {
         .clipped()
     }
 
-    private var midnightRoseWallpaper: some View {
+    private var themedWallpaper: some View {
         ZStack {
-            // Deep velvet midnight-plum obsidian backdrop tailored to Midnight Rose
             LinearGradient(
-                colors: [
-                    Color(hex: 0x0D0711),
-                    Color(hex: 0x1A0C18),
-                    Color(hex: 0x0B060E)
-                ],
+                colors: theme.snapshotWallpaperColors,
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
 
-            // Soft upper-left velvet rose quartz silk wash
             RadialGradient(
                 colors: [
-                    IslandColors.deepBerryGlow.opacity(0.34),
-                    IslandColors.roseQuartz.opacity(0.12),
+                    theme.deepAccent.opacity(0.28),
+                    theme.primaryAccent.opacity(0.09),
                     Color.clear
                 ],
-                center: UnitPoint(x: 0.16, y: 0.20),
+                center: UnitPoint(x: 0.16, y: 0.22),
                 startRadius: 20,
                 endRadius: 520
             )
 
-            // Soft lower-right sakura champagne glow
             RadialGradient(
                 colors: [
-                    IslandColors.roseQuartz.opacity(0.22),
-                    IslandColors.sakuraVelvet.opacity(0.08),
+                    theme.primaryAccent.opacity(0.16),
+                    theme.secondaryAccent.opacity(0.06),
                     Color.clear
                 ],
                 center: UnitPoint(x: 0.84, y: 0.86),
@@ -74,39 +67,19 @@ public struct SnapshotGalleryView: View {
                 endRadius: 540
             )
 
-            // Architectural diagonal silk veil
-            Ellipse()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            IslandColors.roseQuartz.opacity(0.14),
-                            IslandColors.deepBerryGlow.opacity(0.07),
-                            Color.clear
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: canvasSize.width * 0.92, height: 250)
-                .rotationEffect(.degrees(-8))
-                .offset(x: -40, y: 255)
-                .blur(radius: 46)
-
-            // Subtle upper bezel depth gradient so hardware notch ears blend invisibly
             LinearGradient(
                 colors: [
-                    Color.black.opacity(0.46),
+                    Color.black.opacity(0.42),
                     Color.clear
                 ],
                 startPoint: .top,
                 endPoint: UnitPoint(x: 0.5, y: 0.24)
             )
 
-            // Subtle edge vignette
             RadialGradient(
                 colors: [
                     Color.clear,
-                    Color.black.opacity(0.38)
+                    Color.black.opacity(0.36)
                 ],
                 center: .center,
                 startRadius: canvasSize.width * 0.34,

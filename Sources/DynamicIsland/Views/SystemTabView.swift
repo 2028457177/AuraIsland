@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// AuraIsland 1.0 System Telemetry & Commercial Quick-Control Cockpit in Midnight Rose:
-/// - Top telemetry row: Battery Ring + CPU & MEM Midnight Rose Sparklines
-/// - Bottom Quick-Control Strip: Interactive Volume Slider + Mute, Keep Awake toggle, Quick Screenshot.
+/// AuraIsland System Telemetry & Quick-Control Cockpit with bold numeric hierarchy
+/// and full theme-reactive materiality.
 public struct SystemTabView: View {
     @ObservedObject public var store: IslandStateStore
     @StateObject private var volumeDragState = VolumeDragState()
@@ -11,7 +10,7 @@ public struct SystemTabView: View {
         self.store = store
     }
 
-    private var theme: IslandTheme { .midnightRose }
+    private var theme: IslandTheme { store.currentTheme }
     private var snapshot: SystemMetricsSnapshot { store.metrics.current }
     private var controls: SystemControlService { store.systemControl }
     private var isNotched: Bool { store.notchMetrics.hasNotch }
@@ -39,9 +38,11 @@ public struct SystemTabView: View {
     }
 
     public var body: some View {
-        let cardsHeight: CGFloat = isNotched ? 130 : 102
+        let cardsHeight: CGFloat = store.isThemePickerOpen
+            ? (isNotched ? 104 : 82)
+            : (isNotched ? 142 : 104)
 
-        VStack(spacing: isNotched ? 12 : 9) {
+        VStack(spacing: store.isThemePickerOpen ? 9 : (isNotched ? 12 : 9)) {
             HStack(spacing: isNotched ? 12 : 10) {
                 batteryCard(height: cardsHeight)
                 sparklineMetricCard(
@@ -49,8 +50,8 @@ public struct SystemTabView: View {
                     valueText: "\(snapshot.cpuPercent)%",
                     subtitle: "实时负载",
                     points: store.metrics.cpuHistory,
-                    lineColors: [IslandColors.roseQuartz, IslandColors.sakuraVelvet],
-                    accentColor: IslandColors.roseQuartz,
+                    lineColors: theme.cpuSparklineColors,
+                    accentColor: theme.cpuSparklineColors.first ?? theme.primaryAccent,
                     height: cardsHeight
                 )
                 sparklineMetricCard(
@@ -58,8 +59,8 @@ public struct SystemTabView: View {
                     valueText: "\(snapshot.memoryPercent)%",
                     subtitle: snapshot.formattedMemorySummary,
                     points: store.metrics.memoryHistory,
-                    lineColors: [IslandColors.sakuraVelvet, IslandColors.champagneBlush],
-                    accentColor: IslandColors.sakuraVelvet,
+                    lineColors: theme.memSparklineColors,
+                    accentColor: theme.memSparklineColors.first ?? theme.secondaryAccent,
                     height: cardsHeight
                 )
             }
@@ -74,21 +75,33 @@ public struct SystemTabView: View {
 
     private func batteryCard(height: CGFloat) -> some View {
         let battery = snapshot.battery
-        let ringSize: CGFloat = isNotched ? IslandLayout.batteryRingDiameter : 56
+        let ringSize: CGFloat = store.isThemePickerOpen ? 54 : (isNotched ? IslandLayout.batteryRingDiameter : 56)
 
-        return VStack(spacing: isNotched ? 8 : 6) {
+        return VStack(spacing: store.isThemePickerOpen ? 4 : (isNotched ? 8 : 6)) {
             Spacer(minLength: 0)
 
             ZStack {
+                // Braun Hardware precision watch-dial radial ticks around the gauge
+                if theme.usesPrecisionDialDetails {
+                    ForEach(0..<16, id: \.self) { tick in
+                        let isMajor = tick % 4 == 0
+                        Rectangle()
+                            .fill(theme.hairlineMedium.opacity(isMajor ? 0.95 : 0.45))
+                            .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
+                            .offset(y: -(ringSize * 0.5 + 6.5))
+                            .rotationEffect(.degrees(Double(tick) * 22.5))
+                    }
+                }
+
                 Circle()
-                    .stroke(IslandColors.obsidianControlTrack, lineWidth: IslandStroke.miniRingWidth)
+                    .stroke(theme.controlTrackFill, lineWidth: IslandStroke.miniRingWidth)
                     .frame(width: ringSize, height: ringSize)
 
                 Circle()
                     .trim(from: 0, to: max(0.05, battery.fraction))
                     .stroke(
                         LinearGradient(
-                            colors: [batteryRingColor, IslandColors.champagneBlush.opacity(0.85)],
+                            colors: [batteryRingColor, batteryRingColor.opacity(0.68)],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         ),
@@ -96,16 +109,16 @@ public struct SystemTabView: View {
                     )
                     .rotationEffect(.degrees(-90))
                     .frame(width: ringSize, height: ringSize)
-                    .shadow(color: batteryRingColor.opacity(0.42), radius: 6, x: 0, y: 0)
+                    .shadow(color: batteryRingColor.opacity(0.32), radius: 5, x: 0, y: 0)
 
                 VStack(spacing: 1) {
                     if battery.isCharging {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: isNotched ? 9.5 : 8.5, weight: .bold))
+                            .font(.system(size: store.isThemePickerOpen ? 8.5 : (isNotched ? 9.5 : 8.5), weight: .bold))
                             .foregroundStyle(batteryRingColor)
                     }
                     Text("\(battery.percentage)%")
-                        .font(isNotched ? .system(size: 13.5, weight: .semibold, design: .monospaced) : IslandTypography.monoValue)
+                        .font(.system(size: store.isThemePickerOpen ? 12 : (isNotched ? 14.5 : 12.5), weight: .bold, design: .monospaced))
                         .foregroundStyle(theme.textPrimary)
                         .islandTabularNumbers()
                 }
@@ -120,9 +133,9 @@ public struct SystemTabView: View {
                 .minimumScaleFactor(0.85)
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, 10)
-        .frame(width: isNotched ? 132 : 114, height: height)
-        .islandCardSurface(cornerRadius: 15)
+        .padding(.vertical, store.isThemePickerOpen ? 7 : 10)
+        .frame(width: isNotched ? 136 : 114, height: height)
+        .islandCardSurface(theme: theme, cornerRadius: 15)
     }
 
     private func sparklineMetricCard(
@@ -134,17 +147,17 @@ public struct SystemTabView: View {
         accentColor: Color,
         height: CGFloat
     ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: store.isThemePickerOpen ? 4 : 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
-                    .font(.system(size: 9.5, weight: .bold, design: .default))
-                    .tracking(0.8)
+                    .font(.system(size: 10, weight: .bold, design: theme.usesTechnicalTypography ? .monospaced : .default))
+                    .tracking(0.9)
                     .foregroundStyle(theme.textSecondary)
 
                 Spacer()
 
                 Text(valueText)
-                    .font(isNotched ? .system(size: 13, weight: .semibold, design: .monospaced) : IslandTypography.monoValue)
+                    .font(.system(size: isNotched ? 15 : 13, weight: .bold, design: .monospaced))
                     .foregroundStyle(accentColor)
                     .islandTabularNumbers()
             }
@@ -152,13 +165,16 @@ public struct SystemTabView: View {
             SparklineAreaChart(
                 points: points,
                 lineColors: lineColors,
-                accentColor: accentColor
+                accentColor: accentColor,
+                gridColor: theme.hairlineSubtle,
+                dotColor: theme.textPrimary,
+                usesPrecisionGrid: theme.usesPrecisionDialDetails
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack {
                 Text(subtitle)
-                    .font(IslandTypography.micro)
+                    .font(.system(size: 10, weight: .medium, design: theme.usesTechnicalTypography ? .monospaced : .default))
                     .foregroundStyle(theme.textTertiary)
                     .lineLimit(1)
                     .islandTabularNumbers()
@@ -166,26 +182,25 @@ public struct SystemTabView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.vertical, store.isThemePickerOpen ? 7 : 10)
         .frame(maxWidth: .infinity)
         .frame(height: height)
-        .islandCardSurface(cornerRadius: 15)
+        .islandCardSurface(theme: theme, cornerRadius: 15)
     }
 
-    // MARK: - Bottom Commercial Quick-Control Strip
+    // MARK: - Bottom Quick-Control Strip
 
     private var quickControlBar: some View {
         let barH = IslandControlTokens.quickControlBarHeight
 
         return HStack(spacing: 8) {
-            // 1. Tactile Volume Slider + Mute Toggle
             HStack(spacing: 9) {
                 Button {
                     controls.toggleMute()
                 } label: {
                     Image(systemName: controls.volumeSymbolName)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(controls.isMuted ? theme.textTertiary : theme.secondaryAccent)
+                        .foregroundStyle(controls.isMuted ? theme.textTertiary : theme.primaryAccent)
                         .frame(width: 22, height: 22)
                 }
                 .buttonStyle(IslandPressButtonStyle())
@@ -202,18 +217,24 @@ public struct SystemTabView: View {
             .padding(.horizontal, 11)
             .frame(maxWidth: .infinity)
             .frame(height: barH)
-            .islandControlBarSurface(isHighlighted: volumeDragState.dragFraction != nil)
+            .islandControlBarSurface(theme: theme, isHighlighted: volumeDragState.dragFraction != nil)
 
-            // 2. Keep Awake (Prevent Display Sleep) Toggle Pill
             Button {
                 withAnimation(IslandPhysics.microSpring) {
                     controls.toggleKeepAwake()
                 }
             } label: {
                 HStack(spacing: 5.5) {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(controls.isKeepAwakeEnabled ? theme.secondaryAccent : theme.textSecondary)
+                    if controls.isKeepAwakeEnabled {
+                        Circle()
+                            .fill(theme.primaryAccent)
+                            .frame(width: 5, height: 5)
+                            .shadow(color: theme.primaryAccent.opacity(0.75), radius: 3)
+                    } else {
+                        Image(systemName: "cup.and.saucer.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(theme.textSecondary)
+                    }
                     Text("保持亮屏")
                         .font(IslandTypography.caption)
                         .foregroundStyle(controls.isKeepAwakeEnabled ? theme.textPrimary : theme.textSecondary)
@@ -221,12 +242,11 @@ public struct SystemTabView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: barH)
-                .islandQuickTogglePill(isActive: controls.isKeepAwakeEnabled)
+                .islandQuickTogglePill(theme: theme, isActive: controls.isKeepAwakeEnabled)
             }
             .buttonStyle(IslandPressButtonStyle())
             .help(controls.isKeepAwakeEnabled ? "点击关闭防休眠" : "防止屏幕自动休眠")
 
-            // 3. One-Tap Area Screenshot to Clipboard
             Button {
                 controls.captureAreaToClipboard()
             } label: {
@@ -241,7 +261,7 @@ public struct SystemTabView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(height: barH)
-                .islandQuickTogglePill(isActive: controls.isCapturingScreenshot)
+                .islandQuickTogglePill(theme: theme, isActive: controls.isCapturingScreenshot)
             }
             .buttonStyle(IslandPressButtonStyle())
             .help("区域截屏并复制到剪贴板")
@@ -249,32 +269,33 @@ public struct SystemTabView: View {
     }
 
     private var volumeSliderTrack: some View {
-        GeometryReader { proxy in
+        let isInteractive = volumeDragState.isHovering || volumeDragState.dragFraction != nil
+        return GeometryReader { proxy in
             let width = max(1, proxy.size.width)
-            let thumbSize = IslandControlTokens.volumeThumbDiameter
-            let trackH = IslandControlTokens.volumeTrackHeight
+            let thumbSize = isInteractive ? IslandControlTokens.volumeThumbDiameter + 1.5 : IslandControlTokens.volumeThumbDiameter
+            let trackH = isInteractive ? 6.0 : IslandControlTokens.volumeTrackHeight
             let fillW = max(trackH, width * displayedVolumeFraction)
             let thumbX = min(width - thumbSize * 0.5, max(thumbSize * 0.5, width * displayedVolumeFraction))
 
             ZStack(alignment: .leading) {
                 Capsule(style: .continuous)
-                    .fill(IslandControlTokens.volumeMutedTrack)
+                    .fill(theme.controlTrackFill)
                     .frame(height: trackH)
 
                 Capsule(style: .continuous)
-                    .fill(IslandControlTokens.volumeFillGradient)
+                    .fill(theme.horizontalAccentGradient)
                     .frame(width: fillW, height: trackH)
                     .opacity(controls.isMuted && volumeDragState.dragFraction == nil ? 0.35 : 1.0)
-                    .shadow(color: theme.primaryAccent.opacity(0.35), radius: 4, x: 0, y: 0)
+                    .shadow(color: theme.primaryAccent.opacity(isInteractive ? 0.42 : (0.25 * theme.haloOpacityScale)), radius: isInteractive ? 5 : 3.5, x: 0, y: 0)
 
                 Circle()
-                    .fill(IslandColors.textPrimary)
+                    .fill(theme.textPrimary)
                     .frame(width: thumbSize, height: thumbSize)
                     .overlay(
                         Circle()
-                            .strokeBorder(theme.secondaryAccent.opacity(0.55), lineWidth: 0.75)
+                            .strokeBorder(theme.hairlineBright.opacity(0.75), lineWidth: 0.65)
                     )
-                    .shadow(color: theme.primaryAccent.opacity(0.45), radius: 4, x: 0, y: 1)
+                    .shadow(color: Color.black.opacity(0.45), radius: 3, x: 0, y: 1)
                     .position(x: thumbX, y: proxy.size.height * 0.5)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -294,12 +315,18 @@ public struct SystemTabView: View {
             )
         }
         .frame(height: 18)
+        .onHover { hovering in
+            withAnimation(IslandPhysics.microSpring) {
+                volumeDragState.isHovering = hovering
+            }
+        }
     }
 }
 
 @MainActor
 private final class VolumeDragState: ObservableObject {
     @Published var dragFraction: Double? = nil
+    @Published var isHovering: Bool = false
 }
 
 // MARK: - Smooth Gradient-Area Sparkline
@@ -308,6 +335,9 @@ private struct SparklineAreaChart: View {
     let points: [Double]
     let lineColors: [Color]
     let accentColor: Color
+    let gridColor: Color
+    let dotColor: Color
+    let usesPrecisionGrid: Bool
 
     var body: some View {
         GeometryReader { proxy in
@@ -317,9 +347,23 @@ private struct SparklineAreaChart: View {
 
             ZStack {
                 VStack {
-                    Rectangle().fill(IslandColors.champagneBlush.opacity(0.045)).frame(height: 0.5)
+                    Rectangle().fill(gridColor.opacity(0.75)).frame(height: 0.5)
                     Spacer()
-                    Rectangle().fill(IslandColors.champagneBlush.opacity(0.055)).frame(height: 0.5)
+                    if usesPrecisionGrid {
+                        Rectangle().fill(gridColor.opacity(0.45)).frame(height: 0.5)
+                        Spacer()
+                    }
+                    Rectangle().fill(gridColor.opacity(0.85)).frame(height: 0.5)
+                }
+
+                if usesPrecisionGrid {
+                    HStack {
+                        Spacer()
+                        Rectangle().fill(gridColor.opacity(0.35)).frame(width: 0.5)
+                        Spacer()
+                        Rectangle().fill(gridColor.opacity(0.35)).frame(width: 0.5)
+                        Spacer()
+                    }
                 }
 
                 if normalized.count >= 2 {
@@ -330,8 +374,8 @@ private struct SparklineAreaChart: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    accentColor.opacity(0.36),
-                                    accentColor.opacity(0.08),
+                                    accentColor.opacity(0.28),
+                                    accentColor.opacity(0.06),
                                     Color.clear
                                 ],
                                 startPoint: .top,
@@ -346,16 +390,21 @@ private struct SparklineAreaChart: View {
                                 startPoint: .leading,
                                 endPoint: .trailing
                             ),
-                            style: StrokeStyle(lineWidth: 1.85, lineCap: .round, lineJoin: .round)
+                            style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
                         )
-                        .shadow(color: accentColor.opacity(0.45), radius: 4, x: 0, y: 1)
+                        .shadow(color: accentColor.opacity(0.32), radius: 3.5, x: 0, y: 1)
 
                     if let last = normalized.last {
-                        Circle()
-                            .fill(IslandColors.textPrimary)
-                            .frame(width: 5.5, height: 5.5)
-                            .shadow(color: accentColor.opacity(0.95), radius: 4, x: 0, y: 0)
-                            .position(last)
+                        ZStack {
+                            Circle()
+                                .fill(accentColor.opacity(0.26))
+                                .frame(width: 11, height: 11)
+                            Circle()
+                                .fill(dotColor)
+                                .frame(width: 5.5, height: 5.5)
+                                .shadow(color: accentColor.opacity(0.85), radius: 3.5, x: 0, y: 0)
+                        }
+                        .position(last)
                     }
                 }
             }

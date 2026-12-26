@@ -1,10 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// AuraIsland 1.0 persistent To-Do hub (待办清单) in flagship Midnight Rose:
-/// - Left summary rail: luminous completion progress ring, pending/completed summary, filter & clean-up pill
-/// - Right task column: instant inline quick-add bar (activates panel key focus ONLY while typing) +
-///   priority-sorted interactive checklist with rose checkmark springs, importance flags, and persistence.
+/// AuraIsland persistent To-Do hub (待办清单) with clean materiality and theme-adapted surfaces.
 public struct TodoTabView: View {
     @ObservedObject public var store: IslandStateStore
 
@@ -15,7 +12,7 @@ public struct TodoTabView: View {
         self.store = store
     }
 
-    private var theme: IslandTheme { .midnightRose }
+    private var theme: IslandTheme { store.currentTheme }
     private var todo: TodoStore { store.todo }
     private var isNotched: Bool { store.notchMetrics.hasNotch }
 
@@ -51,26 +48,25 @@ public struct TodoTabView: View {
     private var progressSummaryRail: some View {
         let ratio = todo.totalCount > 0 ? max(0.03, todo.completionRatio) : 0.0
         let allDone = todo.totalCount > 0 && todo.pendingCount == 0
-        let ringSize: CGFloat = isNotched ? 68 : 60
+        let ringSize: CGFloat = store.isThemePickerOpen ? 56 : (isNotched ? 72 : 60)
 
-        return VStack(spacing: 8) {
+        return VStack(spacing: store.isThemePickerOpen ? 6 : 10) {
+            Spacer(minLength: 0)
+
             ZStack {
-                Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                (allDone ? IslandColors.statusSuccess : IslandColors.roseQuartz).opacity(0.18),
-                                Color.clear
-                            ],
-                            center: .center,
-                            startRadius: 4,
-                            endRadius: ringSize * 0.72
-                        )
-                    )
-                    .frame(width: ringSize + 14, height: ringSize + 14)
+                if theme.usesPrecisionDialDetails {
+                    ForEach(0..<16, id: \.self) { tick in
+                        let isMajor = tick % 4 == 0
+                        Rectangle()
+                            .fill(theme.hairlineMedium.opacity(isMajor ? 0.95 : 0.45))
+                            .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
+                            .offset(y: -(ringSize * 0.5 + 6.5))
+                            .rotationEffect(.degrees(Double(tick) * 22.5))
+                    }
+                }
 
                 Circle()
-                    .stroke(IslandColors.obsidianControlTrack, lineWidth: 5)
+                    .stroke(theme.controlTrackFill, lineWidth: 5.5)
                     .frame(width: ringSize, height: ringSize)
 
                 if todo.totalCount > 0 {
@@ -80,16 +76,16 @@ public struct TodoTabView: View {
                             AngularGradient(
                                 colors: allDone
                                     ? [IslandColors.statusSuccess, Color(hex: 0x86EFAC), IslandColors.statusSuccess]
-                                    : [IslandColors.deepBerryGlow, IslandColors.roseQuartz, IslandColors.sakuraVelvet, IslandColors.champagneBlush, IslandColors.deepBerryGlow],
+                                    : [theme.deepAccent, theme.primaryAccent, theme.secondaryAccent, theme.tertiaryAccent, theme.deepAccent],
                                 center: .center,
                                 startAngle: .degrees(-90),
                                 endAngle: .degrees(270)
                             ),
-                            style: StrokeStyle(lineWidth: 5, lineCap: .round)
+                            style: StrokeStyle(lineWidth: 5.5, lineCap: .round)
                         )
                         .rotationEffect(.degrees(-90))
                         .frame(width: ringSize, height: ringSize)
-                        .shadow(color: (allDone ? IslandColors.statusSuccess : theme.primaryAccent).opacity(0.45), radius: 5, x: 0, y: 0)
+                        .shadow(color: (allDone ? IslandColors.statusSuccess : theme.primaryAccent).opacity(0.32 * theme.haloOpacityScale), radius: 5, x: 0, y: 0)
                         .animation(IslandPhysics.tabSwitchSpring, value: ratio)
                 }
 
@@ -103,19 +99,20 @@ public struct TodoTabView: View {
                             .foregroundStyle(IslandColors.statusSuccess.opacity(0.90))
                     } else {
                         Text("\(todo.completedCount)/\(todo.totalCount)")
-                            .font(.system(size: 14, weight: .bold, design: .rounded))
+                            .font(.system(size: store.isThemePickerOpen ? 13 : 15, weight: .bold, design: theme.usesTechnicalTypography ? .monospaced : .rounded))
                             .foregroundStyle(theme.textPrimary)
                             .islandTabularNumbers()
                         Text(todo.pendingCount == 0 ? "空清单" : "待办 \(todo.pendingCount)")
-                            .font(.system(size: 8.5, weight: .medium))
-                            .foregroundStyle(todo.pendingCount > 0 ? theme.secondaryAccent : theme.textTertiary)
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(todo.pendingCount > 0 ? theme.primaryAccent : theme.textTertiary)
                             .islandTabularNumbers()
                     }
                 }
             }
-            .frame(height: ringSize + 6)
+            .frame(height: ringSize + 4)
 
-            // Compact filter toggle: 全部 / 未完成
+            Spacer(minLength: 0)
+
             HStack(spacing: 4) {
                 filterChip(title: "全部", isActive: !uiState.showPendingOnly) {
                     withAnimation(IslandPhysics.microSpring) { uiState.showPendingOnly = false }
@@ -125,7 +122,7 @@ public struct TodoTabView: View {
                 }
             }
 
-            if todo.completedCount > 0 {
+            if todo.completedCount > 0 && !store.isThemePickerOpen {
                 Button {
                     withAnimation(IslandPhysics.microSpring) {
                         todo.clearCompleted()
@@ -134,35 +131,27 @@ public struct TodoTabView: View {
                     HStack(spacing: 4) {
                         Image(systemName: "trash")
                             .font(.system(size: 9, weight: .semibold))
-                        Text("清已完成")
+                        Text("清理已完成")
                             .font(.system(size: 9.5, weight: .medium))
                     }
-                    .foregroundStyle(theme.textSecondary)
+                    .foregroundStyle(theme.textTertiary)
                     .frame(maxWidth: .infinity)
                     .frame(height: 22)
-                    .background(
-                        CapsulePillShape()
-                            .fill(IslandColors.obsidianElevated)
-                            .overlay(
-                                CapsulePillShape()
-                                    .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
-                            )
-                    )
                 }
                 .buttonStyle(IslandPressButtonStyle())
-            } else {
-                Text(todo.highPriorityPendingCount > 0 ? "含 \(todo.highPriorityPendingCount) 项重要待办" : "随时记录灵感与任务")
+            } else if !store.isThemePickerOpen {
+                Text(todo.highPriorityPendingCount > 0 ? "含 \(todo.highPriorityPendingCount) 项重要待办" : "随时记录灵感")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(todo.highPriorityPendingCount > 0 ? theme.secondaryAccent : theme.textTertiary)
                     .lineLimit(1)
                     .frame(height: 22)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 11)
         .padding(.vertical, 10)
-        .frame(width: isNotched ? 148 : 132)
+        .frame(width: isNotched ? 152 : 132)
         .frame(maxHeight: .infinity)
-        .islandCardSurface(cornerRadius: 16, isHighlighted: false)
+        .islandCardSurface(theme: theme, cornerRadius: 16, isHighlighted: false)
     }
 
     private func filterChip(title: String, isActive: Bool, action: @escaping () -> Void) -> some View {
@@ -172,7 +161,7 @@ public struct TodoTabView: View {
                 .foregroundStyle(isActive ? theme.textPrimary : theme.textSecondary)
                 .frame(maxWidth: .infinity)
                 .frame(height: 22)
-                .islandPillSurface(isActive: isActive)
+                .islandPillSurface(theme: theme, isActive: isActive)
         }
         .buttonStyle(IslandPressButtonStyle())
     }
@@ -180,23 +169,26 @@ public struct TodoTabView: View {
     // MARK: - Right Quick-Add + Task List Column
 
     private var taskListColumn: some View {
-        VStack(spacing: 7) {
+        let maxVisible = store.isThemePickerOpen ? 2 : 3
+        let rowHeight: CGFloat = store.isThemePickerOpen ? 35 : 42
+
+        return VStack(spacing: 7) {
             quickAddBar
 
             if displayedItems.isEmpty {
                 emptyTodoPlaceholder
-            } else if store.isSnapshotMode || displayedItems.count <= 3 {
-                VStack(spacing: 6) {
-                    ForEach(displayedItems.prefix(3)) { item in
-                        todoRow(item: item)
+            } else if store.isSnapshotMode || displayedItems.count <= maxVisible {
+                VStack(spacing: 7) {
+                    ForEach(displayedItems.prefix(maxVisible)) { item in
+                        todoRow(item: item, height: rowHeight)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 7) {
                         ForEach(displayedItems) { item in
-                            todoRow(item: item)
+                            todoRow(item: item, height: rowHeight)
                         }
                     }
                     .padding(.bottom, 2)
@@ -208,13 +200,13 @@ public struct TodoTabView: View {
 
     private var quickAddBar: some View {
         let canSubmit = !uiState.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let barShape = SquircleCardShape(cornerRadius: 11)
+        let barShape = SquircleCardShape(cornerRadius: 11 * theme.cardRadiusScale)
         let isEditing = store.isEditingTodo && !store.isSnapshotMode
 
         return HStack(spacing: 7) {
             Image(systemName: "plus.circle.fill")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(isEditing || canSubmit ? theme.primaryAccent : theme.secondaryAccent.opacity(0.75))
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(isEditing || canSubmit ? theme.primaryAccent : theme.textSecondary)
 
             if isEditing {
                 TextField("添加一条待办，回车确认...", text: $uiState.draftTitle)
@@ -269,15 +261,15 @@ public struct TodoTabView: View {
             } label: {
                 Text("添加")
                     .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(canSubmit ? Color(hex: 0x0A0509) : theme.textTertiary)
-                    .padding(.horizontal, 9)
+                    .foregroundStyle(canSubmit ? theme.primaryButtonForeground : theme.textTertiary)
+                    .padding(.horizontal, 10)
                     .frame(height: 22)
                     .background(
                         CapsulePillShape()
                             .fill(
                                 canSubmit
-                                    ? AnyShapeStyle(LinearGradient(colors: [IslandColors.roseQuartz, IslandColors.sakuraVelvet], startPoint: .leading, endPoint: .trailing))
-                                    : AnyShapeStyle(IslandColors.obsidianElevated)
+                                    ? AnyShapeStyle(theme.primaryButtonGradient)
+                                    : AnyShapeStyle(theme.cardFill)
                             )
                     )
             }
@@ -285,14 +277,14 @@ public struct TodoTabView: View {
             .disabled(!canSubmit)
         }
         .padding(.horizontal, 10)
-        .frame(height: 32)
+        .frame(height: 33)
         .background(
-            barShape.fill(isEditing ? Color(hex: 0xFF5E99, opacity: 0.08) : IslandColors.obsidianElevated)
+            barShape.fill(isEditing ? theme.surfaceTint : theme.cardFill)
         )
         .overlay(
             barShape.strokeBorder(
-                isEditing ? theme.pillBorder : IslandColors.hairlineSubtle,
-                lineWidth: isEditing ? 0.9 : 0.75
+                isEditing ? theme.pillBorder : theme.hairlineSubtle,
+                lineWidth: isEditing ? 0.9 : 0.65
             )
         )
         .contentShape(barShape)
@@ -302,9 +294,11 @@ public struct TodoTabView: View {
         }
     }
 
-    private func todoRow(item: TodoItem) -> some View {
+    private func todoRow(item: TodoItem, height: CGFloat) -> some View {
         TodoRowView(
             item: item,
+            theme: theme,
+            rowHeight: height,
             onToggleComplete: {
                 withAnimation(IslandPhysics.tabSwitchSpring) {
                     todo.toggleCompleted(id: item.id)
@@ -327,7 +321,7 @@ public struct TodoTabView: View {
         VStack(spacing: 4) {
             Image(systemName: uiState.showPendingOnly ? "checkmark.seal.fill" : "checklist")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(uiState.showPendingOnly ? IslandColors.statusSuccess.opacity(0.80) : theme.secondaryAccent.opacity(0.65))
+                .foregroundStyle(uiState.showPendingOnly ? IslandColors.statusSuccess.opacity(0.85) : theme.primaryAccent.opacity(0.65))
             Text(uiState.showPendingOnly ? "未完成待办已清空" : "暂无待办事项")
                 .font(IslandTypography.body)
                 .foregroundStyle(theme.textSecondary)
@@ -336,7 +330,7 @@ public struct TodoTabView: View {
                 .foregroundStyle(theme.textTertiary)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .islandCardSurface(cornerRadius: 14, isHighlighted: false)
+        .islandCardSurface(theme: theme, cornerRadius: 14, isHighlighted: false)
     }
 
     private func submitDraft() {
@@ -362,61 +356,59 @@ private final class TodoTabUIState: ObservableObject {
 @MainActor
 private final class TodoRowHoverState: ObservableObject {
     @Published var isHovered: Bool = false
+    @Published var isDeleteHovered: Bool = false
 }
 
 private struct TodoRowView: View {
     let item: TodoItem
+    let theme: IslandTheme
+    let rowHeight: CGFloat
     let onToggleComplete: () -> Void
     let onTogglePriority: () -> Void
     let onRemove: () -> Void
 
     @StateObject private var hoverState = TodoRowHoverState()
 
-    private var theme: IslandTheme { .midnightRose }
-
     var body: some View {
-        HStack(spacing: 9) {
-            // Animated Midnight Rose Checkbox
+        HStack(spacing: 9.5) {
             Button(action: onToggleComplete) {
                 ZStack {
                     Circle()
                         .fill(
                             item.isCompleted
-                                ? AnyShapeStyle(LinearGradient(colors: [IslandColors.roseQuartz, IslandColors.sakuraVelvet], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                : AnyShapeStyle(item.priority == .high ? IslandColors.roseQuartz.opacity(0.14) : Color.clear)
+                                ? AnyShapeStyle(theme.primaryButtonGradient)
+                                : AnyShapeStyle(item.priority == .high ? theme.primaryAccent.opacity(0.14) : Color.clear)
                         )
-                        .frame(width: 18, height: 18)
+                        .frame(width: 17.5, height: 17.5)
                         .overlay(
                             Circle()
                                 .strokeBorder(
                                     item.isCompleted
                                         ? Color.clear
-                                        : (item.priority == .high ? IslandColors.roseQuartz.opacity(0.85) : IslandColors.hairlineBright),
+                                        : (item.priority == .high ? theme.primaryAccent.opacity(0.85) : theme.hairlineBright),
                                     lineWidth: 1.25
                                 )
                         )
 
                     if item.isCompleted {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(Color(hex: 0x0A0509))
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(theme.primaryButtonForeground)
                     }
                 }
                 .contentShape(Circle().inset(by: -4))
             }
             .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.08))
 
-            // Task Title
             Text(item.title)
-                .font(.system(size: 12, weight: item.isCompleted ? .regular : .medium))
+                .font(.system(size: 12.2, weight: item.isCompleted ? .regular : .medium))
                 .foregroundStyle(item.isCompleted ? theme.textTertiary : theme.textPrimary)
                 .strikethrough(item.isCompleted, color: theme.textTertiary.opacity(0.8))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Priority flag + Delete controls
-            HStack(spacing: 4) {
+            HStack(spacing: 3) {
                 if item.priority == .high && !item.isCompleted {
                     Button(action: onTogglePriority) {
                         HStack(spacing: 3) {
@@ -425,16 +417,12 @@ private struct TodoRowView: View {
                             Text("重要")
                                 .font(.system(size: 9, weight: .semibold))
                         }
-                        .foregroundStyle(theme.secondaryAccent)
+                        .foregroundStyle(theme.primaryAccent)
                         .padding(.horizontal, 6.5)
-                        .frame(height: 20)
+                        .frame(height: 19)
                         .background(
                             CapsulePillShape()
                                 .fill(theme.surfaceTint)
-                                .overlay(
-                                    CapsulePillShape()
-                                        .strokeBorder(theme.pillBorder, lineWidth: 0.65)
-                                )
                         )
                     }
                     .buttonStyle(IslandPressButtonStyle())
@@ -444,7 +432,7 @@ private struct TodoRowView: View {
                         Image(systemName: "flag")
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(theme.textSecondary)
-                            .islandFileActionButtonSurface(isHovered: false, isDestructive: false)
+                            .islandFileActionButtonSurface(theme: theme, isHovered: false, isDestructive: false)
                     }
                     .buttonStyle(IslandPressButtonStyle())
                     .help("标为重要")
@@ -453,17 +441,26 @@ private struct TodoRowView: View {
                 Button(action: onRemove) {
                     Image(systemName: "xmark")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(hoverState.isHovered ? theme.textSecondary : theme.textTertiary.opacity(0.65))
-                        .islandFileActionButtonSurface(isHovered: false, isDestructive: false)
+                        .foregroundStyle(
+                            hoverState.isDeleteHovered
+                                ? IslandColors.statusCritical
+                                : (hoverState.isHovered ? theme.textSecondary : theme.textTertiary.opacity(0.50))
+                        )
+                        .islandFileActionButtonSurface(
+                            theme: theme,
+                            isHovered: hoverState.isDeleteHovered,
+                            isDestructive: true
+                        )
                 }
                 .buttonStyle(IslandPressButtonStyle())
+                .onHover { hoverState.isDeleteHovered = $0 }
                 .help("删除待办")
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .islandCardSurface(cornerRadius: 11, isHighlighted: hoverState.isHovered)
-        .contentShape(SquircleCardShape(cornerRadius: 11))
+        .padding(.horizontal, 11)
+        .frame(height: rowHeight)
+        .islandCardSurface(theme: theme, cornerRadius: 11, isHighlighted: hoverState.isHovered)
+        .contentShape(SquircleCardShape(cornerRadius: 11 * theme.cardRadiusScale))
         .onHover { hovering in
             withAnimation(IslandPhysics.microSpring) {
                 hoverState.isHovered = hovering

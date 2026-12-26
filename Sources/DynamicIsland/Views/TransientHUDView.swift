@@ -72,7 +72,7 @@ public struct TransientHUDView: View {
                 .frame(width: 332, height: 48)
                 .background(
                     ZStack {
-                        pillShape.fill(IslandColors.obsidianBodyGradient)
+                        pillShape.fill(theme.bodyGradient)
                         pillShape.fill(
                             LinearGradient(
                                 colors: [accent.opacity(0.10), Color.clear],
@@ -190,7 +190,7 @@ public struct TransientHUDView: View {
         if let progress = item.progress {
             ZStack {
                 Circle()
-                    .stroke(IslandColors.obsidianControlTrack, lineWidth: 2.0)
+                    .stroke(theme.controlTrackFill, lineWidth: 2.0)
                     .frame(width: 19, height: 19)
 
                 Circle()
@@ -224,7 +224,7 @@ public struct TransientHUDView: View {
         if let progress = item.progress {
             ZStack {
                 Circle()
-                    .stroke(IslandColors.obsidianControlTrack, lineWidth: 2.5)
+                    .stroke(theme.controlTrackFill, lineWidth: 2.5)
                     .frame(width: 26, height: 26)
 
                 Circle()

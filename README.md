@@ -1,28 +1,41 @@
 # AuraIsland
 
-**A bespoke, native macOS Dynamic Island crafted in SwiftUI & AppKit — featuring the signature _Midnight Rose_ liquid-obsidian aesthetic and true hardware-notch integration.**
+**A bespoke, native macOS Dynamic Island crafted in SwiftUI & AppKit — featuring 6 distinct industrial-grade visual themes, optical liquid-glass depth, live in-island theme switching, and true hardware-notch integration.**
 
-一款基于原生 SwiftUI + AppKit 打造的 macOS 刘海屏灵动岛应用，采用唯一旗舰 **「暗夜玫瑰 · Midnight Rose」** 液态黑曜石美学，专为 Apple Silicon MacBook 刘海屏（动态实测物理刘海尺寸，无刘海外接屏自动降级）深度适配。
+一款基于原生 SwiftUI + AppKit 打造的 macOS 刘海屏灵动岛应用，内置 **6 套材质、光影、圆角与仪表语言全套联动的主题风格**（默认 **液态钛银 · Titanium Glass**），专为 Apple Silicon MacBook 刘海屏深度适配，并自动优雅降级兼容无刘海外接显示器。
 
 ---
 
-## Visual Preview · 实景预览
+## Multi-Theme Showcase · 6 套主题风格实景预览
 
-| 音乐控制舱 (Media) | 待办清单 (To-Do) |
+| 液态钛银 · Titanium Glass *(含岛内实时换肤栏)* | 博朗机械 · Braun Hardware *(表盘刻度 & 示波器网格)* |
 | :---: | :---: |
-| ![Media](assets/screenshots/03_expanded_media.png) | ![Todo](assets/screenshots/04_expanded_todo.png) |
+| ![Titanium Glass](assets/screenshots/01_theme_titanium_media_dock.png) | ![Braun Hardware](assets/screenshots/02_theme_braun_system.png) |
 
-| 文件暂存台 (File Shelf) | 系统控制与快充 HUD (System & Controls) |
+| 冰川极光 · Glacier Aurora *(北欧通透冷光)* | 京都墨玉 · Kyoto Ink *(东方墨韵 & 待办清单)* |
 | :---: | :---: |
-| ![Shelf](assets/screenshots/05_expanded_shelf.png) | ![System](assets/screenshots/06_expanded_system_controls.png) |
+| ![Glacier Aurora](assets/screenshots/03_theme_glacier_media.png) | ![Kyoto Matcha](assets/screenshots/04_theme_kyoto_todo.png) |
 
-| 拖文件双选：暂存台 / 隔空投送 (Dual Drop & AirDrop) | 收起齐平双翼 (Collapsed Wings) |
+| 午夜线性 · Midnight Linear *(暂存台 & 隔空投送)* | 丝绒玫瑰 · Velvet Rose *(高定黑曜柔粉)* |
 | :---: | :---: |
-| ![AirDrop](assets/screenshots/08_drag_airdrop.png) | ![Collapsed](assets/screenshots/01_collapsed.png) |
+| ![Midnight Linear](assets/screenshots/05_theme_cobalt_shelf.png) | ![Velvet Rose](assets/screenshots/06_theme_rose_media.png) |
+
+| 液态钛银 · 系统控制舱 (System & Controls) | 收起齐平双翼 (Collapsed Notch Fusion) |
+| :---: | :---: |
+| ![Titanium System](assets/screenshots/07_titanium_system.png) | ![Collapsed](assets/screenshots/09_collapsed_titanium.png) |
 
 ---
 
 ## Highlights · 核心特性
+
+- **6 Curated Industrial Themes · 6 套全链路联动主题风格**
+  - **液态钛银 (`Titanium Glass`)**：Apple Pro / visionOS 风格，纯净黑曜钛灰、极细光学折边与底部焦散反光。
+  - **博朗机械 (`Braun Hardware`)**：Dieter Rams / Teenage Engineering 工业极简，哑光炭黑 + 信号橙 `#FF5C1A`、更锐利的机械切角、硬朗柱状频谱，以及专属的 **16 刻度腕表表盘** 与 **示波器网格**。
+  - **冰川极光 (`Glacier Aurora`)**：深海极夜蓝基底 + 通透冰青微光玻璃，清冽轻盈。
+  - **京都墨玉 (`Kyoto Ink`)**：黛墨松烟底色 + 和纸暖白文字 + 青瓷玉绿与香槟金点缀，温和护眼。
+  - **午夜线性 (`Midnight Linear`)**：Linear / Raycast 极客暗黑风格，电光靛紫到冰蓝棱镜高光。
+  - **丝绒玫瑰 (`Velvet Rose`)**：高定黑曜石 + 极克制的香槟玫瑰微光。
+  - **一键实时换肤**：点击展开态右上翼「双色主题圆球」呼出岛内悬浮胶囊主题栏，直接覆盖在任意功能页上方实时预览；按住 `⌥ Option` 点击圆球可无感快速轮换；亦可从菜单栏随时切换并自动持久化。
 
 - **True Hardware-Notch Integration · 物理刘海无缝融接**
   - Dynamically measures the real display notch via `NSScreen.safeAreaInsets.top` and `auxiliaryTopLeftArea` / `auxiliaryTopRightArea`, keeping zero UI pixels occluded behind the camera housing.
@@ -31,13 +44,13 @@
 
 - **120fps Liquid Spring Morphing · 液态丝滑交互动效**
   - Single persistent `NotchIslandShape` + open `NotchIslandRimShape` (zero top seam line) with locked intrinsic child layout frames to eliminate text reflow and control jitter during spring transitions.
-  - Single-source hysteresis hover tracking (`35ms` entry / `220ms` collapse), top-welded downward elastic pull, and zero background `TimelineView` idle spin.
+  - Single-source hysteresis hover tracking (`35ms` entry / `220ms` collapse), 360° directional liquid rubber-band pull, and zero background `TimelineView` idle spin.
 
 - **Daily-Driver Mac Utilities · 日常高频功能舱**
-  - **Silent Idle & Real Media Sync（默认静音待机 & 真实媒体同步）**：无播放时隐形贴合刘海；支持 Apple Music / Spotify 真实专辑封面提取，兼容网易云音乐 / QQ 音乐与原生媒体键播控。
-  - **To-Do List（待办清单）**：内置玫瑰粉进度环、`全部 / 未完成` 筛选、单击即刻唤起输入法录入待办（仅输入时临时启用键盘焦点，不抢占其他窗口）、重要旗标置顶、`UserDefaults` 持久化与一键清已完成；全部完成时弹出横向等高庆祝通知。
-  - **Drag-In & Drag-Out File Shelf（文件暂存台）**：支持真实文件拖入、重启持久化、系统图标/缩略图预览、直接拖出（`.onDrag`）到微信/邮件/访达、一键复制文件（`⌘V`）与访达定位。
-  - **System HUD & Quick Controls（系统监控与快捷控制）**：实时电量环、CPU / 内存渐变曲线、原生 CoreAudio 零卡顿音量滑块与静音、IOKit 保持亮屏（防休眠）开关、自动收起灵动岛的区域快捷截屏，以及真实插拔电源 / 低电量自动 HUD。
+  - **Silent Idle & Real Media Sync（默认静音待机 & 真实媒体同步）**：无播放时隐形贴合刘海；支持 Apple Music / Spotify 真实专辑封面提取、拖拽进度条实时时间戳预览，兼容网易云音乐 / QQ 音乐与原生媒体键播控。
+  - **To-Do List（待办清单）**：主题联动进度环、`全部 / 未完成` 筛选、单击即刻唤起输入法录入待办（仅输入时临时启用键盘焦点，不抢占其他窗口）、重要旗标置顶、`UserDefaults` 持久化与一键清理已完成。
+  - **Drag-In & Drag-Out File Shelf + AirDrop（文件暂存台 & 隔空投送）**：支持多文件拖入、多选勾选、原生 AppKit 批量拖出（`NSDraggingSession`）到微信/邮件/访达、一键批量复制（`⌘V`）以及专属三环雷达隔空投送区。
+  - **System HUD & Quick Controls（系统监控与快捷控制）**：实时电量环、CPU / 内存渐变曲线、原生 CoreAudio 零卡顿弹性音量滑块与静音、IOKit 保持亮屏（防休眠）开关、自动收起灵动岛的区域快捷截屏，以及真实插拔电源 / 低电量自动 HUD。
   - **Desktop Integration（桌面级集成）**：全局快捷键 **`⌥ + Space`**（原生 Carbon 热键，免辅助功能权限）、常驻菜单栏图标（`LSUIElement = true`，不占 Dock）、`SMAppService` 开机自动启动。
 
 ---
@@ -73,7 +86,8 @@ open /Applications/AuraIsland.app
 
 - **Hover notch**：鼠标滑到顶部刘海自动液态展开，移开自动收回
 - **`⌥ + Space`**：在任意应用中全局展开 / 收起灵动岛
-- **Menu Bar Icon (`✦`)**：固定显示、保持亮屏、区域截屏、专注提示音、悬停仅轻预览、开机自动启动、退出（`⌘Q`）
+- **右上翼主题圆球**：单击展开/收起岛内实时换肤栏；`⌥ + 单击` 快速轮换下一套主题
+- **Menu Bar Icon**：展开/收起、固定显示、外观主题风格、保持亮屏、区域截屏、悬停仅轻预览、开机自动启动、退出（`⌘Q`）
 
 ---
 
@@ -81,15 +95,15 @@ open /Applications/AuraIsland.app
 
 ```text
 AuraIsland/
-├── DESIGN.md                              # Midnight Rose visual & notch geometry spec
+├── DESIGN.md                              # Multi-theme visual architecture & notch geometry spec
 ├── Package.swift                          # SwiftPM manifest (macOS 14+)
-├── scripts/build_app.sh                   # Release build + AppIcon.icns + .app bundler
+├── scripts/build_app.sh                   # Release build + Liquid Titanium AppIcon.icns + .app bundler
 └── Sources/DynamicIsland/
-    ├── App/DynamicIslandApp.swift         # Entrypoint, menu bar delegate, snapshot CLI
-    ├── Design/                            # DesignTokens & Animatable NotchShape
+    ├── App/DynamicIslandApp.swift         # Entrypoint, menu bar delegate, 6-theme snapshot CLI
+    ├── Design/                            # 6-Theme DesignTokens & Animatable NotchShape
     ├── Backend/                           # MediaMonitor, SystemMetrics, SystemControl, WindowController
     ├── Motion/                            # IslandPhysics, AudioVisualizer, AmbientGlow, StateStore
-    └── Views/                             # SwiftUI island shell, tabs, HUD, snapshot canvas
+    └── Views/                             # SwiftUI island shell, Live Theme Dock, tabs, HUD, snapshot canvas
 ```
 
 ---

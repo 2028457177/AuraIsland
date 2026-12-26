@@ -47,6 +47,7 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     private let menu = NSMenu()
     private var toggleExpandItem = NSMenuItem()
     private var pinItem = NSMenuItem()
+    private var themeMenuItems: [IslandTheme: NSMenuItem] = [:]
     private var keepAwakeItem = NSMenuItem()
     private var hoverPeekOnlyItem = NSMenuItem()
     private var launchAtLoginItem = NSMenuItem()
@@ -75,10 +76,11 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     private func setupStatusBarItem() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
-            let image = NSImage(systemSymbolName: IslandTheme.midnightRose.iconName, accessibilityDescription: "AuraIsland")
+            let activeTheme = store?.currentTheme ?? .defaultTheme
+            let image = NSImage(systemSymbolName: activeTheme.iconName, accessibilityDescription: "AuraIsland")
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "AuraIsland 1.0 — 暗夜玫瑰灵动岛 (⌥Space)"
+            button.toolTip = "AuraIsland — \(activeTheme.localizedName) (⌥Space)"
         }
 
         menu.delegate = self
@@ -104,6 +106,24 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         )
         pinItem.target = self
         menu.addItem(pinItem)
+
+        // Theme Style Submenu
+        let themeRootItem = NSMenuItem(title: "外观主题风格", action: nil, keyEquivalent: "")
+        let themeSubmenu = NSMenu(title: "外观主题风格")
+        themeSubmenu.autoenablesItems = false
+        for theme in IslandTheme.allCases {
+            let item = NSMenuItem(
+                title: "\(theme.localizedName)  ·  \(theme.tagline)",
+                action: #selector(handleSelectTheme(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = theme.rawValue
+            themeSubmenu.addItem(item)
+            themeMenuItems[theme] = item
+        }
+        themeRootItem.submenu = themeSubmenu
+        menu.addItem(themeRootItem)
 
         menu.addItem(.separator())
 
@@ -162,6 +182,9 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         store.refreshLaunchAtLoginStatus()
         toggleExpandItem.title = store.mode == .expanded ? "收起灵动岛 (⌥Space)" : "展开灵动岛 (⌥Space)"
         pinItem.state = store.isPinned ? .on : .off
+        for (theme, item) in themeMenuItems {
+            item.state = (store.currentTheme == theme) ? .on : .off
+        }
         keepAwakeItem.state = store.systemControl.isKeepAwakeEnabled ? .on : .off
         hoverPeekOnlyItem.state = store.hoverOpensPeekOnly ? .on : .off
         launchAtLoginItem.state = store.launchAtLoginEnabled ? .on : .off
@@ -175,6 +198,18 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
 
     @objc private func handleTogglePin() {
         store?.togglePinned()
+    }
+
+    @objc private func handleSelectTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let theme = IslandTheme(rawValue: raw) else { return }
+        store?.selectTheme(theme, announceHUD: true)
+        if let button = statusItem?.button {
+            let image = NSImage(systemSymbolName: theme.iconName, accessibilityDescription: "AuraIsland")
+            image?.isTemplate = true
+            button.image = image
+            button.toolTip = "AuraIsland — \(theme.localizedName) (⌥Space)"
+        }
     }
 
     @objc private func handleToggleKeepAwake() {
@@ -220,102 +255,91 @@ enum SnapshotExporter {
         }
 
         let specs: [SnapshotSpec] = [
-            SnapshotSpec(filename: "01_collapsed.png") {
-                IslandStateStore.makeSnapshotStore(
-                    mode: .collapsed,
-                    tab: .media,
-                    hasActiveMedia: true,
-                    isPlaying: true
-                )
-            },
-            SnapshotSpec(filename: "02_peek.png") {
-                let store = IslandStateStore.makeSnapshotStore(
-                    mode: .peek,
-                    tab: .media,
-                    hasActiveMedia: true,
-                    isPlaying: true
-                )
-                store.isHovering = true
-                return store
-            },
-            SnapshotSpec(filename: "03_expanded_media.png") {
+            SnapshotSpec(filename: "01_theme_titanium_media_dock.png") {
                 IslandStateStore.makeSnapshotStore(
                     mode: .expanded,
                     tab: .media,
+                    theme: .titaniumGlass,
                     hasActiveMedia: true,
-                    isPlaying: true
+                    isPlaying: true,
+                    isThemePickerOpen: true
                 )
             },
-            SnapshotSpec(filename: "04_expanded_todo.png") {
+            SnapshotSpec(filename: "02_theme_braun_system.png") {
                 IslandStateStore.makeSnapshotStore(
-                    mode: .expanded,
-                    tab: .todo,
-                    preloadSampleTodos: true,
-                    hasActiveMedia: false,
-                    isPlaying: false
-                )
-            },
-            SnapshotSpec(filename: "05_expanded_shelf.png") {
-                IslandStateStore.makeSnapshotStore(
-                    mode: .expanded,
-                    tab: .shelf,
-                    preloadSampleShelf: true,
-                    hasActiveMedia: false,
-                    isPlaying: false
-                )
-            },
-            SnapshotSpec(filename: "06_expanded_system_controls.png") {
-                let chargingHUD = TransientHUDItem(
-                    kind: .charging,
-                    title: "正在快充",
-                    subtitle: "电量 88% · 预计 36 分钟充满",
-                    symbolName: "bolt.fill",
-                    accentHex: "#4ADE80",
-                    progress: 0.88,
-                    duration: 3.0
-                )
-                return IslandStateStore.makeSnapshotStore(
                     mode: .expanded,
                     tab: .system,
-                    hud: chargingHUD,
+                    theme: .braunHardware,
                     hasActiveMedia: false,
                     isPlaying: false,
                     keepAwakeEnabled: true
                 )
             },
-            SnapshotSpec(filename: "07_silent_idle.png") {
+            SnapshotSpec(filename: "03_theme_glacier_media.png") {
                 IslandStateStore.makeSnapshotStore(
                     mode: .expanded,
                     tab: .media,
+                    theme: .glacierAurora,
+                    hasActiveMedia: true,
+                    isPlaying: true
+                )
+            },
+            SnapshotSpec(filename: "04_theme_kyoto_todo.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .expanded,
+                    tab: .todo,
+                    theme: .kyotoMatcha,
+                    preloadSampleTodos: true,
                     hasActiveMedia: false,
                     isPlaying: false
                 )
             },
-            SnapshotSpec(filename: "08_drag_airdrop.png") {
-                let store = IslandStateStore.makeSnapshotStore(
-                    mode: .collapsed,
+            SnapshotSpec(filename: "05_theme_cobalt_shelf.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .expanded,
                     tab: .shelf,
+                    theme: .cyberCobalt,
+                    preloadSampleShelf: true,
                     hasActiveMedia: false,
                     isPlaying: false
                 )
-                store.isDraggingFile = true
-                return store
             },
-            SnapshotSpec(filename: "09_horizontal_airdrop_hud.png") {
-                let airDropHUD = TransientHUDItem(
-                    kind: .airDrop,
-                    title: "已唤起隔空投送",
-                    subtitle: "Go语言学习手册.pdf",
-                    symbolName: "dot.radiowaves.left.and.right",
-                    accentHex: "#FF94BE",
-                    duration: 1.8
+            SnapshotSpec(filename: "06_theme_rose_media.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .expanded,
+                    tab: .media,
+                    theme: .midnightRose,
+                    hasActiveMedia: true,
+                    isPlaying: true
                 )
-                return IslandStateStore.makeSnapshotStore(
-                    mode: .collapsed,
+            },
+            SnapshotSpec(filename: "07_titanium_system.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .expanded,
+                    tab: .system,
+                    theme: .titaniumGlass,
+                    hasActiveMedia: false,
+                    isPlaying: false,
+                    keepAwakeEnabled: true
+                )
+            },
+            SnapshotSpec(filename: "08_titanium_shelf.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .expanded,
                     tab: .shelf,
-                    hud: airDropHUD,
+                    theme: .titaniumGlass,
+                    preloadSampleShelf: true,
                     hasActiveMedia: false,
                     isPlaying: false
+                )
+            },
+            SnapshotSpec(filename: "09_collapsed_titanium.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .collapsed,
+                    tab: .media,
+                    theme: .titaniumGlass,
+                    hasActiveMedia: true,
+                    isPlaying: true
                 )
             }
         ]

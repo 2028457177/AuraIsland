@@ -36,7 +36,7 @@ rm -rf "$ICONSET_DIR"
 mkdir -p "$ICONSET_DIR"
 
 if command -v iconutil >/dev/null 2>&1; then
-    echo "▸ Generating Midnight Rose flagship AppIcon.icns..."
+    echo "▸ Generating Liquid Titanium flagship AppIcon.icns..."
     swift - "$ICONSET_DIR" <<'SWIFT'
 import AppKit
 import Foundation
@@ -74,35 +74,35 @@ func renderIcon(pixelSize: Int) -> Data? {
     let rect = NSRect(x: 0, y: 0, width: pixelSize, height: pixelSize)
     let s = CGFloat(pixelSize)
 
-    // Deep liquid obsidian squircle background with whisper-soft velvet rose undertone
+    // Deep obsidian titanium squircle background
     let inset = s * 0.08
     let bgRect = rect.insetBy(dx: inset, dy: inset)
     let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: s * 0.225, yRadius: s * 0.225)
 
     let bgGrad = NSGradient(colors: [
-        NSColor(calibratedRed: 0.035, green: 0.022, blue: 0.038, alpha: 1.0),
-        NSColor(calibratedRed: 0.085, green: 0.042, blue: 0.078, alpha: 1.0),
-        NSColor(calibratedRed: 0.018, green: 0.012, blue: 0.022, alpha: 1.0)
+        NSColor(calibratedRed: 0.095, green: 0.110, blue: 0.145, alpha: 1.0),
+        NSColor(calibratedRed: 0.045, green: 0.052, blue: 0.072, alpha: 1.0),
+        NSColor(calibratedRed: 0.022, green: 0.025, blue: 0.036, alpha: 1.0)
     ])
-    bgGrad?.draw(in: bgPath, angle: -55)
+    bgGrad?.draw(in: bgPath, angle: -65)
 
-    // Restrained Midnight Rose velvet aurora halo behind the island emblem
+    // Subtle cool silver-ice optical refraction behind the island emblem
     NSGraphicsContext.current?.cgContext.saveGState()
     bgPath.addClip()
-    if let roseAura = NSGradient(colors: [
-        NSColor(calibratedRed: 1.0, green: 0.369, blue: 0.60, alpha: 0.52),
-        NSColor(calibratedRed: 0.722, green: 0.196, blue: 0.416, alpha: 0.22),
+    if let silverAura = NSGradient(colors: [
+        NSColor(calibratedRed: 0.58, green: 0.77, blue: 0.99, alpha: 0.28),
+        NSColor(calibratedRed: 0.88, green: 0.92, blue: 0.98, alpha: 0.12),
         NSColor.clear
     ]) {
-        roseAura.draw(
-            in: NSRect(x: s * 0.08, y: s * 0.20, width: s * 0.84, height: s * 0.60),
-            relativeCenterPosition: NSPoint(x: 0.0, y: 0.04)
+        silverAura.draw(
+            in: NSRect(x: s * 0.08, y: s * 0.22, width: s * 0.84, height: s * 0.58),
+            relativeCenterPosition: NSPoint(x: 0.0, y: 0.06)
         )
     }
     NSGraphicsContext.current?.cgContext.restoreGState()
 
-    // Specular champagne-rose hairline border on squircle
-    NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.91, alpha: 0.22).setStroke()
+    // Crisp platinum optical hairline border on squircle
+    NSColor(calibratedRed: 0.92, green: 0.95, blue: 1.0, alpha: 0.24).setStroke()
     bgPath.lineWidth = max(1.0, s * 0.012)
     bgPath.stroke()
 
@@ -119,13 +119,13 @@ func renderIcon(pixelSize: Int) -> Data? {
     NSColor(calibratedRed: 0.0, green: 0.0, blue: 0.0, alpha: 1.0).setFill()
     pillPath.fill()
 
-    // Rose quartz specular rim on the island pill
-    NSColor(calibratedRed: 1.0, green: 0.58, blue: 0.75, alpha: 0.36).setStroke()
+    // Titanium specular rim on the island pill
+    NSColor(calibratedRed: 0.88, green: 0.93, blue: 1.0, alpha: 0.34).setStroke()
     pillPath.lineWidth = max(1.0, s * 0.011)
     pillPath.stroke()
 
-    // Left luminous rose-quartz orb jewel
-    let dotR = pillH * 0.28
+    // Left luminous platinum-ice jewel orb
+    let dotR = pillH * 0.27
     let dotRect = NSRect(
         x: pillRect.minX + pillH * 0.28,
         y: pillRect.midY - dotR,
@@ -134,13 +134,13 @@ func renderIcon(pixelSize: Int) -> Data? {
     )
     let dotPath = NSBezierPath(ovalIn: dotRect)
     let dotGrad = NSGradient(colors: [
-        NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.905, alpha: 1.0),
-        NSColor(calibratedRed: 1.0, green: 0.369, blue: 0.60, alpha: 1.0),
-        NSColor(calibratedRed: 0.722, green: 0.196, blue: 0.416, alpha: 1.0)
+        NSColor(calibratedRed: 0.98, green: 0.99, blue: 1.0, alpha: 1.0),
+        NSColor(calibratedRed: 0.58, green: 0.77, blue: 0.99, alpha: 1.0),
+        NSColor(calibratedRed: 0.38, green: 0.52, blue: 0.72, alpha: 1.0)
     ])
     dotGrad?.draw(in: dotPath, angle: -45)
 
-    // Right miniature sakura-rose waveform bars
+    // Right miniature titanium-ice waveform bars
     let barHeights: [CGFloat] = [0.28, 0.54, 0.36, 0.48]
     let barW = max(1.2, pillH * 0.085)
     let gap = max(1.0, pillH * 0.075)
@@ -156,8 +156,8 @@ func renderIcon(pixelSize: Int) -> Data? {
             yRadius: barW / 2
         )
         let barColor = idx % 2 == 1
-            ? NSColor(calibratedRed: 1.0, green: 0.84, blue: 0.905, alpha: 0.95)
-            : NSColor(calibratedRed: 1.0, green: 0.46, blue: 0.68, alpha: 0.92)
+            ? NSColor(calibratedRed: 0.96, green: 0.98, blue: 1.0, alpha: 0.95)
+            : NSColor(calibratedRed: 0.58, green: 0.77, blue: 0.99, alpha: 0.92)
         barColor.setFill()
         barPath.fill()
     }
