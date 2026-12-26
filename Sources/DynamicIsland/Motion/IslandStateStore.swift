@@ -204,6 +204,8 @@ public final class IslandStateStore: ObservableObject {
     private var hoverEnterTask: Task<Void, Never>?
     private var hoverExitTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
+    private var requiresPointerExitBeforeHoverExpand: Bool = false
+    private var hoverExpandBlockedUntil: Date = .distantPast
 
     public init(
         isSnapshotMode: Bool = false,
@@ -340,11 +342,25 @@ public final class IslandStateStore: ObservableObject {
         }
     }
 
+    /// Suppresses hover-triggered auto-expansion until the pointer genuinely exits the notch/HUD zone
+    /// and a short cooldown elapses (prevents accidental expand right after AirDrop, file drop, or manual collapse).
+    public func suppressHoverUntilReentry(cooldown: TimeInterval = 0.6) {
+        cancelHoverTasks()
+        requiresPointerExitBeforeHoverExpand = true
+        let deadline = Date().addingTimeInterval(cooldown)
+        if deadline > hoverExpandBlockedUntil {
+            hoverExpandBlockedUntil = deadline
+        }
+    }
+
     public func collapse(force: Bool = false) {
         if isPinned && !force {
             return
         }
         cancelHoverTasks()
+        if force {
+            suppressHoverUntilReentry(cooldown: 0.45)
+        }
         let previous = mode
         guard previous != .collapsed else { return }
         withAnimation(IslandPhysics.transitionAnimation(from: previous, to: .collapsed)) {
@@ -420,9 +436,13 @@ public final class IslandStateStore: ObservableObject {
 
     @discardableResult
     public func handleFileDrop(urls: [URL]) -> Bool {
+        let wasCollapsed = (mode == .collapsed)
         let added = shelf.addFiles(urls: urls)
-        withAnimation(IslandPhysics.expandSpring) {
+        withAnimation(IslandPhysics.collapseSpring) {
             isDraggingFile = false
+        }
+        if wasCollapsed {
+            suppressHoverUntilReentry(cooldown: 0.85)
         }
         guard !added.isEmpty else { return false }
 
@@ -436,7 +456,7 @@ public final class IslandStateStore: ObservableObject {
                 title: title,
                 subtitle: subtitle,
                 symbolName: "tray.and.arrow.down.fill",
-                duration: 2.6
+                duration: 2.0
             )
         )
         return true
@@ -450,15 +470,21 @@ public final class IslandStateStore: ObservableObject {
                 title: "已复制文件",
                 subtitle: "\(copied.name) · 可直接 ⌘V 粘贴",
                 symbolName: "doc.on.doc.fill",
-                duration: 2.2
+                duration: 2.0
             )
         )
     }
 
     @discardableResult
     public func handleAirDropFiles(urls: [URL]) -> Bool {
+        // Prevent the island from auto-expanding when the user moves their pointer away
+        // from the notch/notification toward the native macOS AirDrop sheet.
+        suppressHoverUntilReentry(cooldown: 1.0)
         withAnimation(IslandPhysics.collapseSpring) {
             isDraggingFile = false
+            if mode != .collapsed && !isPinned {
+                mode = .collapsed
+            }
         }
         let validURLs = urls
             .map(\.standardizedFileURL)
@@ -482,7 +508,7 @@ public final class IslandStateStore: ObservableObject {
                 subtitle: subtitle,
                 symbolName: "dot.radiowaves.left.and.right",
                 accentHex: launched ? "#FF94BE" : "#FBBF24",
-                duration: 2.6
+                duration: 1.8
             )
         )
         return launched
@@ -501,10 +527,25 @@ public final class IslandStateStore: ObservableObject {
 
         if hovering {
             guard mode == .collapsed else { return }
+            // Never auto-expand when hovering over a passive transient HUD toast (e.g. AirDrop / Charging),
+            // or before the pointer exits after an AirDrop / file-drop / manual collapse action.
+            guard transientHUD == nil,
+                  !requiresPointerExitBeforeHoverExpand,
+                  Date() >= hoverExpandBlockedUntil
+            else {
+                return
+            }
+
             let targetMode: IslandMode = hoverOpensPeekOnly ? .peek : .expanded
             hoverEnterTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 35_000_000)
                 guard !Task.isCancelled, let self, self.isHovering else { return }
+                guard self.transientHUD == nil,
+                      !self.requiresPointerExitBeforeHoverExpand,
+                      Date() >= self.hoverExpandBlockedUntil
+                else {
+                    return
+                }
                 if self.mode == .collapsed {
                     withAnimation(IslandPhysics.modeAnimation(for: targetMode)) {
                         self.mode = targetMode
@@ -512,6 +553,9 @@ public final class IslandStateStore: ObservableObject {
                 }
             }
         } else {
+            // Pointer genuinely left the island area — lift the post-action re-entry latch.
+            requiresPointerExitBeforeHoverExpand = false
+
             guard !isPinned && !isDraggingFile else { return }
             hoverExitTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 220_000_000)

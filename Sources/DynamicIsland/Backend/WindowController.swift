@@ -630,10 +630,26 @@ public final class IslandWindowController {
         updateMousePassthrough(for: mouse)
 
         // 2. Smooth hover enter/exit tracking with asymmetric hysteresis to prevent edge chatter.
-        let baseRect = activeIslandScreenRect()
+        // When a passive transient HUD toast is showing in collapsed mode (e.g. AirDrop / Charging),
+        // do not treat the expanded toast body as a hover-expand trigger zone.
+        let isCollapsedPassiveHUD = (store.mode == .collapsed && store.transientHUD != nil && !store.isDraggingFile)
+        let baseRect: NSRect
+        if isCollapsedPassiveHUD {
+            let notchW = max(store.notchMetrics.width, 185)
+            let notchH = max(store.notchMetrics.height, 33.5)
+            baseRect = NSRect(
+                x: panel.frame.midX - notchW * 0.5,
+                y: panel.frame.maxY - notchH,
+                width: notchW,
+                height: notchH
+            )
+        } else {
+            baseRect = activeIslandScreenRect()
+        }
+
         let isOpenOrHovering = lastTrackedHoverInside || store.mode != .collapsed
-        let horizontalPad: CGFloat = isOpenOrHovering ? 16 : 0
-        let bottomPad: CGFloat = isOpenOrHovering ? 16 : 0
+        let horizontalPad: CGFloat = (isOpenOrHovering && !isCollapsedPassiveHUD) ? 16 : 0
+        let bottomPad: CGFloat = (isOpenOrHovering && !isCollapsedPassiveHUD) ? 16 : 0
 
         let hoverRect = NSRect(
             x: baseRect.origin.x - horizontalPad,
