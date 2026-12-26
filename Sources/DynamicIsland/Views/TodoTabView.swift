@@ -46,7 +46,7 @@ public struct TodoTabView: View {
     // MARK: - Left Progress & Filter Rail
 
     private var progressSummaryRail: some View {
-        let ratio = todo.totalCount > 0 ? max(0.03, todo.completionRatio) : 0.0
+        let ratio = todo.totalCount > 0 ? todo.completionRatio : 0.0
         let allDone = todo.totalCount > 0 && todo.pendingCount == 0
         let ringSize: CGFloat = store.isThemePickerOpen ? 56 : (isNotched ? 72 : 60)
 
@@ -58,7 +58,7 @@ public struct TodoTabView: View {
                     ForEach(0..<16, id: \.self) { tick in
                         let isMajor = tick % 4 == 0
                         Rectangle()
-                            .fill(theme.hairlineMedium.opacity(isMajor ? 0.95 : 0.45))
+                            .fill(theme.textSecondary.opacity(isMajor ? 0.65 : 0.36))
                             .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
                             .offset(y: -(ringSize * 0.5 + 6.5))
                             .rotationEffect(.degrees(Double(tick) * 22.5))
@@ -69,7 +69,7 @@ public struct TodoTabView: View {
                     .stroke(theme.controlTrackFill, lineWidth: 5.5)
                     .frame(width: ringSize, height: ringSize)
 
-                if todo.totalCount > 0 {
+                if ratio > 0 {
                     Circle()
                         .trim(from: 0, to: ratio)
                         .stroke(
@@ -170,7 +170,7 @@ public struct TodoTabView: View {
 
     private var taskListColumn: some View {
         let maxVisible = store.isThemePickerOpen ? 2 : 3
-        let rowHeight: CGFloat = store.isThemePickerOpen ? 35 : 42
+        let rowHeight: CGFloat = store.isThemePickerOpen ? (isNotched ? 42 : 34) : (isNotched ? 48 : 35)
 
         return VStack(spacing: 7) {
             quickAddBar
@@ -178,7 +178,7 @@ public struct TodoTabView: View {
             if displayedItems.isEmpty {
                 emptyTodoPlaceholder
             } else if store.isSnapshotMode || displayedItems.count <= maxVisible {
-                VStack(spacing: 7) {
+                VStack(spacing: 3) {
                     ForEach(displayedItems.prefix(maxVisible)) { item in
                         todoRow(item: item, height: rowHeight)
                     }
@@ -186,7 +186,7 @@ public struct TodoTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 7) {
+                    VStack(spacing: 3) {
                         ForEach(displayedItems) { item in
                             todoRow(item: item, height: rowHeight)
                         }
@@ -209,7 +209,7 @@ public struct TodoTabView: View {
                 .foregroundStyle(isEditing || canSubmit ? theme.primaryAccent : theme.textSecondary)
 
             if isEditing {
-                TextField("添加一条待办，回车确认...", text: $uiState.draftTitle)
+                TextField("添加待办，按回车保存", text: $uiState.draftTitle)
                     .textFieldStyle(.plain)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.textPrimary)
@@ -227,7 +227,7 @@ public struct TodoTabView: View {
                         store.setEditingTodo(false)
                     }
             } else {
-                Text(uiState.draftTitle.isEmpty ? "添加一条待办，回车确认..." : uiState.draftTitle)
+                Text(uiState.draftTitle.isEmpty ? "添加待办，按回车保存" : uiState.draftTitle)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(uiState.draftTitle.isEmpty ? theme.textTertiary : theme.textPrimary)
                     .lineLimit(1)
@@ -401,7 +401,7 @@ private struct TodoRowView: View {
             .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.08))
 
             Text(item.title)
-                .font(.system(size: 12.2, weight: item.isCompleted ? .regular : .medium))
+                .font(.system(size: 12.5, weight: item.isCompleted ? .regular : .medium))
                 .foregroundStyle(item.isCompleted ? theme.textTertiary : theme.textPrimary)
                 .strikethrough(item.isCompleted, color: theme.textTertiary.opacity(0.8))
                 .lineLimit(1)
@@ -427,7 +427,7 @@ private struct TodoRowView: View {
                     }
                     .buttonStyle(IslandPressButtonStyle())
                     .help("取消重要标记")
-                } else if hoverState.isHovered && !item.isCompleted {
+                } else if !item.isCompleted {
                     Button(action: onTogglePriority) {
                         Image(systemName: "flag")
                             .font(.system(size: 9.5, weight: .semibold))
@@ -435,6 +435,8 @@ private struct TodoRowView: View {
                             .islandFileActionButtonSurface(theme: theme, isHovered: false, isDestructive: false)
                     }
                     .buttonStyle(IslandPressButtonStyle())
+                    .opacity(hoverState.isHovered ? 1 : 0)
+                    .allowsHitTesting(hoverState.isHovered)
                     .help("标为重要")
                 }
 
@@ -459,8 +461,7 @@ private struct TodoRowView: View {
         }
         .padding(.horizontal, 11)
         .frame(height: rowHeight)
-        .islandCardSurface(theme: theme, cornerRadius: 11, isHighlighted: hoverState.isHovered)
-        .contentShape(SquircleCardShape(cornerRadius: 11 * theme.cardRadiusScale))
+        .islandListRowSurface(theme: theme, isHovered: hoverState.isHovered)
         .onHover { hovering in
             withAnimation(IslandPhysics.microSpring) {
                 hoverState.isHovered = hovering

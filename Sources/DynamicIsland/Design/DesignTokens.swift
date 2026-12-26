@@ -662,12 +662,12 @@ public enum IslandTheme: String, CaseIterable, Identifiable, Codable, Hashable, 
 
     public var textTertiary: Color {
         switch self {
-        case .titaniumGlass: return Color(hex: 0x64748B)
-        case .braunHardware: return Color(hex: 0x78716C)
-        case .glacierAurora: return Color(hex: 0x5E8AA6)
-        case .kyotoMatcha: return Color(hex: 0x687A6F)
-        case .cyberCobalt: return Color(hex: 0x68729A)
-        case .midnightRose: return Color(hex: 0x7A6C73)
+        case .titaniumGlass: return Color(hex: 0x8897AA)
+        case .braunHardware: return Color(hex: 0x9E968F)
+        case .glacierAurora: return Color(hex: 0x7BA8C0)
+        case .kyotoMatcha: return Color(hex: 0x899E92)
+        case .cyberCobalt: return Color(hex: 0x8C97BD)
+        case .midnightRose: return Color(hex: 0xA4919C)
         }
     }
 
@@ -1068,7 +1068,7 @@ public enum IslandLayout {
     public static let collapsedNotchCenterGap: CGFloat = 112
     public static let collapsedArtworkSize: CGFloat = 22
     public static let peekArtworkSize: CGFloat = 40
-    public static let expandedArtworkSize: CGFloat = 86
+    public static let expandedArtworkSize: CGFloat = 98
     public static let headerBarHeight: CGFloat = 33.5
     public static let timerRingDiameter: CGFloat = 116
     public static let batteryRingDiameter: CGFloat = 72
@@ -1198,6 +1198,32 @@ public extension View {
                 )
             )
             .clipShape(shape)
+    }
+
+    /// Quiet separators at rest, a full-width target on hover or selection.
+    func islandListRowSurface(
+        theme: IslandTheme,
+        isHovered: Bool,
+        isSelected: Bool = false
+    ) -> some View {
+        let shape = SquircleCardShape(cornerRadius: 10 * theme.cardRadiusScale)
+        return self
+            .background {
+                shape.fill(isSelected ? theme.surfaceTint : (isHovered ? theme.cardHoverFill : .clear))
+                if isSelected {
+                    shape.strokeBorder(theme.pillBorder, lineWidth: IslandStroke.hairlineWidth)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(theme.hairlineMedium)
+                    .frame(height: 0.5)
+                    .padding(.leading, 36)
+                    .padding(.trailing, 10)
+                    .opacity(isSelected || isHovered ? 0 : 1)
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
     }
 
     /// Tactile pill / capsule button surface for tabs, filters, and action chips.

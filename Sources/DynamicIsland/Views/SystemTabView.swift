@@ -39,7 +39,7 @@ public struct SystemTabView: View {
 
     public var body: some View {
         let cardsHeight: CGFloat = store.isThemePickerOpen
-            ? (isNotched ? 104 : 82)
+            ? (isNotched ? 104 : 75)
             : (isNotched ? 142 : 104)
 
         VStack(spacing: store.isThemePickerOpen ? 9 : (isNotched ? 12 : 9)) {
@@ -75,18 +75,18 @@ public struct SystemTabView: View {
 
     private func batteryCard(height: CGFloat) -> some View {
         let battery = snapshot.battery
-        let ringSize: CGFloat = store.isThemePickerOpen ? 54 : (isNotched ? IslandLayout.batteryRingDiameter : 56)
+        let ringSize: CGFloat = store.isThemePickerOpen ? (isNotched ? 54 : 40) : (isNotched ? IslandLayout.batteryRingDiameter : 56)
 
-        return VStack(spacing: store.isThemePickerOpen ? 4 : (isNotched ? 8 : 6)) {
+        return VStack(spacing: 0) {
             Spacer(minLength: 0)
 
             ZStack {
                 // Braun Hardware precision watch-dial radial ticks around the gauge
-                if theme.usesPrecisionDialDetails {
+                if theme.usesPrecisionDialDetails && ringSize >= 54 {
                     ForEach(0..<16, id: \.self) { tick in
                         let isMajor = tick % 4 == 0
                         Rectangle()
-                            .fill(theme.hairlineMedium.opacity(isMajor ? 0.95 : 0.45))
+                            .fill(theme.textSecondary.opacity(isMajor ? 0.65 : 0.36))
                             .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
                             .offset(y: -(ringSize * 0.5 + 6.5))
                             .rotationEffect(.degrees(Double(tick) * 22.5))
@@ -166,7 +166,7 @@ public struct SystemTabView: View {
                 points: points,
                 lineColors: lineColors,
                 accentColor: accentColor,
-                gridColor: theme.hairlineSubtle,
+                gridColor: theme.usesPrecisionDialDetails ? theme.hairlineMedium : theme.hairlineSubtle,
                 dotColor: theme.textPrimary,
                 usesPrecisionGrid: theme.usesPrecisionDialDetails
             )
@@ -374,8 +374,8 @@ private struct SparklineAreaChart: View {
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    accentColor.opacity(0.28),
-                                    accentColor.opacity(0.06),
+                                    accentColor.opacity(0.38),
+                                    accentColor.opacity(0.11),
                                     Color.clear
                                 ],
                                 startPoint: .top,
@@ -392,7 +392,7 @@ private struct SparklineAreaChart: View {
                             ),
                             style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
                         )
-                        .shadow(color: accentColor.opacity(0.32), radius: 3.5, x: 0, y: 1)
+                        .shadow(color: accentColor.opacity(0.21), radius: 2.5, x: 0, y: 1)
 
                     if let last = normalized.last {
                         ZStack {

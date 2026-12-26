@@ -59,7 +59,7 @@ public struct ShelfTabView: View {
                     if !store.isThemePickerOpen {
                         Circle()
                             .strokeBorder(
-                                theme.primaryAccent.opacity(highlighted ? 0.16 : 0.07),
+                                theme.primaryAccent.opacity(highlighted ? 0.26 : 0.14),
                                 lineWidth: 0.65
                             )
                             .frame(width: 72, height: 72)
@@ -67,7 +67,7 @@ public struct ShelfTabView: View {
 
                     Circle()
                         .strokeBorder(
-                            theme.primaryAccent.opacity(highlighted ? 0.32 : 0.15),
+                            theme.primaryAccent.opacity(highlighted ? 0.46 : 0.29),
                             lineWidth: 0.75
                         )
                         .frame(width: store.isThemePickerOpen ? 46 : 56, height: store.isThemePickerOpen ? 46 : 56)
@@ -88,6 +88,15 @@ public struct ShelfTabView: View {
                             Circle()
                                 .strokeBorder(theme.pillBorder.opacity(highlighted ? 0.95 : 0.55), lineWidth: 0.75)
                         )
+
+                    ForEach([32.0, 207.0], id: \.self) { angle in
+                        Circle()
+                            .fill(angle < 180 ? theme.secondaryAccent : theme.primaryAccent)
+                            .frame(width: 3.5, height: 3.5)
+                            .shadow(color: theme.primaryAccent.opacity(0.7), radius: 3)
+                            .offset(y: store.isThemePickerOpen ? -22.5 : -27.5)
+                            .rotationEffect(.degrees(angle))
+                    }
 
                     Image(systemName: "dot.radiowaves.left.and.right")
                         .font(.system(size: store.isThemePickerOpen ? 14 : 16, weight: .semibold))
@@ -183,8 +192,8 @@ public struct ShelfTabView: View {
 
     private var stashedFilesDirectDropArea: some View {
         let maxVisible = store.isThemePickerOpen ? 2 : 3
-        let rowHeight: CGFloat = store.isThemePickerOpen ? 43 : (isNotched ? 47 : 38)
-        let rowSpacing: CGFloat = isNotched ? 7 : 5
+        let rowHeight: CGFloat = store.isThemePickerOpen ? (isNotched ? 48 : 39) : (isNotched ? 53 : 38)
+        let rowSpacing: CGFloat = 3
         let isDropActive = uiState.isShelfDropTargeted
         let trayShape = SquircleCardShape(cornerRadius: IslandRadius.dropZone * theme.cardRadiusScale)
 
@@ -617,8 +626,7 @@ private struct ShelfFileRowView: View {
         }
         .padding(.horizontal, 10)
         .frame(height: rowHeight)
-        .islandCardSurface(theme: theme, cornerRadius: 12, isHighlighted: isSelected || hoverState.isRowHovered)
-        .contentShape(SquircleCardShape(cornerRadius: 12 * theme.cardRadiusScale))
+        .islandListRowSurface(theme: theme, isHovered: hoverState.isRowHovered, isSelected: isSelected)
         .onHover { hovering in
             withAnimation(IslandPhysics.microSpring) {
                 hoverState.isRowHovered = hovering

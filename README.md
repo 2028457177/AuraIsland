@@ -24,6 +24,12 @@
 | :---: | :---: |
 | ![Titanium System](assets/screenshots/07_titanium_system.png) | ![Collapsed](assets/screenshots/09_collapsed_titanium.png) |
 
+| 液态钛银 · 选择播放器 | 冰川极光 · 无刘海屏换肤 |
+| :---: | :---: |
+| ![Idle player](assets/screenshots/10_titanium_idle.png) | ![External display](assets/screenshots/11_glacier_external.png) |
+
+音乐页优先显示播放器提供的专辑封面。缺少封面时，SwiftUI 会根据当前主题和曲目绘制月夜山景。未播放时，唱片从封套侧面露出，旁边列出可打开的播放器。
+
 ---
 
 ## Highlights · 核心特性

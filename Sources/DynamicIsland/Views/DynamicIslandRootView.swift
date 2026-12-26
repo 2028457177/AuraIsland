@@ -373,6 +373,16 @@ public struct DynamicIslandRootView: View {
                 endRadius: dim.width * 0.48
             )
 
+            // Soft reflected light beneath the sleeve, clipped by the existing bezel mask.
+            if isExpanded && store.activeTab == .media {
+                RadialGradient(
+                    colors: [theme.secondaryAccent.opacity(0.19 * intensity), .clear],
+                    center: UnitPoint(x: store.media.hasActiveTrack ? 0.15 : 0.29,
+                                      y: store.isThemePickerOpen ? 0.57 : 0.48),
+                    startRadius: 12, endRadius: dim.width * 0.34
+                )
+            }
+
             RadialGradient(
                 colors: [
                     theme.primaryAccent.opacity(0.22),

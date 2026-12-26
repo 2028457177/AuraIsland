@@ -341,6 +341,14 @@ enum SnapshotExporter {
                     hasActiveMedia: true,
                     isPlaying: true
                 )
+            },
+            SnapshotSpec(filename: "10_titanium_idle.png") {
+                IslandStateStore.makeSnapshotStore(mode: .expanded, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "11_glacier_external.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .expanded, theme: .glacierAurora, notchMetrics: .nonNotched, isThemePickerOpen: true
+                )
             }
         ]
 

@@ -123,25 +123,7 @@ public struct ExpandedIslandView: View {
                     store.selectTheme(item, announceHUD: false)
                 } label: {
                     HStack(spacing: 5) {
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: item.swatchColors,
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 9, height: 9)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.white.opacity(isSelected ? 0.72 : 0.25), lineWidth: 0.6)
-                            )
-                            .shadow(
-                                color: isSelected ? item.primaryAccent.opacity(0.55) : .clear,
-                                radius: 3,
-                                x: 0,
-                                y: 0
-                            )
+                        ThemeSwatch(theme: item, diameter: 12, isSelected: isSelected)
 
                         Text(item.shortName)
                             .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
@@ -176,6 +158,7 @@ public struct ExpandedIslandView: View {
                         hoverState.hoveredTheme = hovering ? item : (hoverState.hoveredTheme == item ? nil : hoverState.hoveredTheme)
                     }
                 }
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .help("\(item.localizedName) — \(item.tagline)")
             }
 
@@ -310,20 +293,7 @@ public struct ExpandedIslandView: View {
                             )
                     )
 
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: theme.swatchColors,
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .frame(width: active ? 10.5 : 9.5, height: active ? 10.5 : 9.5)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(Color.white.opacity(active ? 0.65 : 0.40), lineWidth: 0.6)
-                    )
-                    .shadow(color: theme.primaryAccent.opacity(active ? 0.60 : 0.35), radius: active ? 4 : 2.5, x: 0, y: 0)
+                ThemeSwatch(theme: theme, diameter: active ? 14 : 12)
             }
             .frame(width: 24, height: 24)
         }
@@ -536,4 +506,30 @@ private final class ExpandedHeaderHoverState: ObservableObject {
     @Published var isThemeOrbHovered: Bool = false
     @Published var isPinHovered: Bool = false
     @Published var isCloseDockHovered: Bool = false
+}
+
+private struct ThemeSwatch: View {
+    let theme: IslandTheme
+    let diameter: CGFloat
+    var isSelected = false
+
+    var body: some View {
+        Circle()
+            .fill(LinearGradient(colors: theme.swatchColors, startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay {
+                Circle().fill(RadialGradient(
+                    colors: [.white.opacity(0.78), .white.opacity(0.08), .clear],
+                    center: UnitPoint(x: 0.32, y: 0.22), startRadius: 0, endRadius: diameter * 0.53
+                ))
+                Circle().strokeBorder(.white.opacity(0.36), lineWidth: 0.5)
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 7.5, weight: .heavy))
+                        .foregroundStyle(theme.primaryButtonForeground)
+                }
+            }
+            .frame(width: diameter, height: diameter)
+            .shadow(color: theme.primaryAccent.opacity(isSelected ? 0.50 : 0.22), radius: 3)
+            .accessibilityHidden(true)
+    }
 }

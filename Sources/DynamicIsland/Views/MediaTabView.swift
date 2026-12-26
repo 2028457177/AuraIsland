@@ -27,64 +27,40 @@ public struct MediaTabView: View {
 
     private var silentIdleEmptyState: some View {
         let installedApps = Array(store.media.installedMusicApps.prefix(3))
-        let medallionSize: CGFloat = isNotched ? 64 : 54
+        let size: CGFloat = isNotched ? 88 : 72
 
-        return HStack(spacing: isNotched ? 20 : 16) {
-            // Sculpted minimal medallion
-            ZStack {
+        return HStack(spacing: isNotched ? 24 : 16) {
+            // A partially exposed record distinguishes the launcher from a live track.
+            ZStack(alignment: .leading) {
                 Circle()
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                theme.primaryAccent.opacity(0.22),
-                                theme.deepAccent.opacity(0.08),
-                                theme.cardFill
-                            ],
-                            center: .topLeading,
-                            startRadius: 4,
-                            endRadius: medallionSize * 0.72
-                        )
-                    )
-                    .frame(width: medallionSize, height: medallionSize)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [theme.hairlineBright, theme.hairlineSubtle],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                lineWidth: 0.8
-                            )
-                    )
-                    .shadow(color: theme.glowColor.opacity(0.24 * theme.haloOpacityScale), radius: 12, x: 0, y: 4)
+                    .fill(AngularGradient(
+                        colors: [.black, theme.deepAccent.opacity(0.50), .black, theme.bodyDeepColor,
+                                 theme.secondaryAccent.opacity(0.38), .black, theme.bodyMidColor, .black],
+                        center: .center
+                    ))
+                    .overlay {
+                        ForEach(0..<7, id: \.self) { i in
+                            Circle()
+                                .strokeBorder(.white.opacity(i == 0 ? 0.2 : 0.09), lineWidth: 0.6)
+                                .padding(CGFloat(i) * size * 0.037)
+                        }
+                        Circle().fill(theme.primaryButtonGradient).padding(size * 0.29)
+                    }
+                    .frame(width: size * 0.92, height: size * 0.92)
+                    .padding(.leading, size * 0.39)
 
-                Image(systemName: "music.note")
-                    .font(.system(size: isNotched ? 22 : 18, weight: .semibold))
-                    .foregroundStyle(theme.accentGradient)
+                ProceduralArtworkView(track: .empty, size: size, isPlaying: false, theme: theme)
+                    .shadow(color: .black.opacity(0.55), radius: 5, x: 3)
             }
+            .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: isNotched ? 10 : 7) {
                 VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 8) {
-                        Text("当前未播放媒体")
-                            .font(isNotched ? .system(size: 15.5, weight: .semibold) : IslandTypography.heroTitle)
-                            .foregroundStyle(theme.textPrimary)
+                    Text(installedApps.isEmpty ? "未找到音乐播放器" : "选择音乐播放器")
+                        .font(IslandTypography.heroTitle)
+                        .foregroundStyle(theme.textPrimary)
 
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(IslandColors.statusSuccess.opacity(0.90))
-                                .frame(width: 5, height: 5)
-                            Text("自动监听中")
-                                .font(.system(size: 9.5, weight: .medium, design: theme.usesTechnicalTypography ? .monospaced : .default))
-                                .foregroundStyle(theme.textTertiary)
-                        }
-                        .padding(.horizontal, 8)
-                        .frame(height: 19)
-                        .islandPillSurface(theme: theme, isActive: false)
-                    }
-
-                    Text("打开任意音乐播放器后将自动同步专辑封面与进度")
+                    Text(installedApps.isEmpty ? "安装播放器后，刷新列表即可打开。" : "播放后，曲目信息会自动显示在这里。")
                         .font(IslandTypography.caption)
                         .foregroundStyle(theme.textSecondary)
                         .lineLimit(1)
@@ -117,12 +93,12 @@ public struct MediaTabView: View {
                                     Image(systemName: app.symbolName)
                                         .font(.system(size: 10.5, weight: .semibold))
                                         .foregroundStyle(index == 0 ? theme.primaryAccent : theme.secondaryAccent)
-                                    Text("打开 \(app.displayName)")
+                                    Text(app.displayName)
                                         .font(IslandTypography.caption)
                                         .foregroundStyle(theme.textPrimary)
                                         .lineLimit(1)
                                 }
-                                .padding(.horizontal, 12)
+                                .padding(.horizontal, isNotched ? 11 : 8)
                                 .frame(height: 29)
                                 .islandPillSurface(theme: theme, isActive: index == 0)
                             }
@@ -131,7 +107,6 @@ public struct MediaTabView: View {
                     }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, isNotched ? 6 : 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
@@ -140,11 +115,11 @@ public struct MediaTabView: View {
     // MARK: - Active Media Player Console
 
     private var activePlayerBody: some View {
-        let artSize: CGFloat = store.isThemePickerOpen ? (isNotched ? 72 : 62) : (isNotched ? IslandLayout.expandedArtworkSize : 76)
+        let artSize: CGFloat = store.isThemePickerOpen ? (isNotched ? 80 : 66) : (isNotched ? IslandLayout.expandedArtworkSize : 84)
         let rowSpacing: CGFloat = store.isThemePickerOpen ? 12 : (isNotched ? 18 : 14)
 
         return VStack(spacing: rowSpacing) {
-            HStack(alignment: .center, spacing: isNotched ? 18 : 14) {
+            HStack(alignment: .center, spacing: isNotched ? 20 : 16) {
                 ProceduralArtworkView(
                     track: track,
                     size: artSize,
@@ -158,9 +133,10 @@ public struct MediaTabView: View {
                     HStack(alignment: .top, spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(track.title)
-                                .font(isNotched ? .system(size: 16.5, weight: .semibold) : IslandTypography.heroTitle)
+                                .font(isNotched ? .system(size: 18, weight: .semibold) : IslandTypography.heroTitle)
                                 .foregroundStyle(theme.textPrimary)
                                 .lineLimit(1)
+                                .help(track.title)
 
                             HStack(spacing: 5) {
                                 Text(track.artist)
@@ -191,7 +167,7 @@ public struct MediaTabView: View {
                             staticPhase: store.isSnapshotMode ? 1.85 : nil,
                             usesSegmentedBars: theme.usesSegmentedBars
                         )
-                        .frame(width: isNotched ? 72 : 62, height: isNotched ? 28 : 24)
+                        .frame(width: isNotched ? 72 : 62, height: isNotched ? 30 : 24)
                         .padding(.top, 2)
                     }
 
@@ -208,7 +184,7 @@ public struct MediaTabView: View {
     private var scrubberBar: some View {
         let canScrub = track.source.supportsAppleScriptMetadata && track.duration > 1
         let liveElapsed: String = {
-            guard canScrub else { return "正在播放" }
+            guard canScrub else { return store.media.isPlaying ? "正在播放" : "已暂停" }
             if let scrub = timelineState.dragScrubProgress {
                 return Self.formatDuration(scrub * track.duration)
             }
@@ -226,7 +202,7 @@ public struct MediaTabView: View {
         return VStack(spacing: 4.5) {
             GeometryReader { proxy in
                 let width = max(1, proxy.size.width)
-                let fillWidth = max(6, width * (canScrub ? displayedProgress : 0.38))
+                let fillWidth = width * displayedProgress
                 let isActive = timelineState.isHoveringTimeline || timelineState.dragScrubProgress != nil
                 let trackHeight: CGFloat = isActive ? 6.0 : 4.0
 
@@ -235,12 +211,12 @@ public struct MediaTabView: View {
                         .fill(theme.controlTrackFill)
                         .frame(height: trackHeight)
 
-                    Capsule(style: .continuous)
-                        .fill(theme.horizontalAccentGradient)
-                        .frame(width: fillWidth, height: trackHeight)
-                        .shadow(color: theme.primaryAccent.opacity(isActive ? 0.45 : (0.28 * theme.haloOpacityScale)), radius: isActive ? 5 : 3.5, x: 0, y: 0)
-
                     if canScrub {
+                        Capsule(style: .continuous)
+                            .fill(theme.horizontalAccentGradient)
+                            .frame(width: fillWidth, height: trackHeight)
+                            .shadow(color: theme.primaryAccent.opacity(isActive ? 0.45 : (0.28 * theme.haloOpacityScale)), radius: isActive ? 5 : 3.5, x: 0, y: 0)
+
                         let knobSize: CGFloat = isActive ? 11.0 : 7.0
                         Circle()
                             .fill(theme.textPrimary)

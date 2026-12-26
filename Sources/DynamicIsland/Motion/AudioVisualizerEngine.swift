@@ -40,15 +40,15 @@ public struct VisualizerStyle: Sendable, Equatable {
         glowRadius: 2.5
     )
 
-    /// Rich 10-bar harmonic spectrum for the expanded media console.
+    /// Fine 17-bar harmonic spectrum for the expanded media console.
     public static let expanded = VisualizerStyle(
-        barCount: 10,
+        barCount: 17,
         minHeightRatio: 0.12,
         maxHeightRatio: 1.0,
-        barSpacing: 3.0,
-        barWidth: 3.2,
+        barSpacing: 1.8,
+        barWidth: 1.9,
         symmetry: 0.42,
-        glowRadius: 4.0
+        glowRadius: 2.0
     )
 
     /// Wide 12-bar atmospheric equalizer.
