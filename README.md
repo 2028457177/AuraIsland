@@ -16,9 +16,9 @@
 | :---: | :---: |
 | ![Shelf](assets/screenshots/05_expanded_shelf.png) | ![System](assets/screenshots/06_expanded_system_controls.png) |
 
-| 收起齐平双翼 (Collapsed Wings) | 悬停轻预览 (Hover Peek) |
+| 拖文件双选：暂存台 / 隔空投送 (Dual Drop & AirDrop) | 收起齐平双翼 (Collapsed Wings) |
 | :---: | :---: |
-| ![Collapsed](assets/screenshots/01_collapsed.png) | ![Peek](assets/screenshots/02_peek.png) |
+| ![AirDrop](assets/screenshots/08_drag_airdrop.png) | ![Collapsed](assets/screenshots/01_collapsed.png) |
 
 ---
 

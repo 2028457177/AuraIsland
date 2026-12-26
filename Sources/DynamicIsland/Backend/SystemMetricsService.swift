@@ -637,6 +637,34 @@ public final class ShelfStore: ObservableObject {
         return item
     }
 
+    /// Invokes native macOS AirDrop (`NSSharingService.Name.sendViaAirDrop`) for the given file URLs.
+    @discardableResult
+    public func sendViaAirDrop(urls: [URL]) -> Bool {
+        let validURLs = urls
+            .map(\.standardizedFileURL)
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !validURLs.isEmpty else { return false }
+
+        if let airDropService = NSSharingService(named: .sendViaAirDrop),
+           airDropService.canPerform(withItems: validURLs) {
+            NSApp.activate(ignoringOtherApps: true)
+            airDropService.perform(withItems: validURLs)
+            return true
+        }
+        return false
+    }
+
+    /// Invokes native macOS AirDrop for a single stashed item by ID.
+    @discardableResult
+    public func sendItemViaAirDrop(id: UUID) -> ShelfFileItem? {
+        guard let item = items.first(where: { $0.id == id }) else { return nil }
+        guard FileManager.default.fileExists(atPath: item.url.path) else {
+            removeItem(id: id)
+            return nil
+        }
+        return sendViaAirDrop(urls: [item.url]) ? item : nil
+    }
+
     public func clearAll() {
         items.removeAll()
         thumbnailDataByID.removeAll()

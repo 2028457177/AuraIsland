@@ -543,18 +543,18 @@ public enum IslandLayout {
             )
 
         case .dragHover:
-            let ear: CGFloat = 14
-            let totalWidth = max(388, safeCamera + 183)
-            let belowNotchHeight: CGFloat = 68.5
+            let ear: CGFloat = 15
+            let totalWidth = max(476, safeCamera + 271)
+            let belowNotchHeight: CGFloat = 96.5
             let totalHeight = hNotch + belowNotchHeight
             return IslandDimensions(
                 width: totalWidth,
                 height: totalHeight,
-                bottomCornerRadius: 26,
+                bottomCornerRadius: 28,
                 topEarRadius: ear,
-                topPadding: hNotch + 4.5,
+                topPadding: hNotch + 6.5,
                 leadingPadding: ear + 14,
-                bottomPadding: 12,
+                bottomPadding: 14,
                 trailingPadding: ear + 14,
                 topSafeInset: hNotch,
                 cameraSafeWidth: safeCamera
@@ -635,11 +635,11 @@ public enum IslandLayout {
     )
 
     public static let dragHover = IslandDimensions(
-        width: 368,
-        height: 72,
+        width: 444,
+        height: 102,
         bottomCornerRadius: 26,
         topEarRadius: 14,
-        topPadding: 10,
+        topPadding: 12,
         leadingPadding: 28,
         bottomPadding: 12,
         trailingPadding: 28

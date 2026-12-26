@@ -1,14 +1,15 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// AuraIsland 1.0 persistent File Shelf in flagship Midnight Rose:
-/// - Real drag-in & click-to-pick (`NSOpenPanel`)
+/// AuraIsland 1.0 persistent File Shelf + native AirDrop hub in flagship Midnight Rose:
+/// - Left dual action rail: **暂存文件** (drag-in or pick) + **隔空投送** (drag-in to AirDrop directly or click to send)
 /// - Real drag-out (`.onDrag`) directly to WeChat, Mail, or Finder
 /// - Real macOS Finder file icons & async image thumbnails
-/// - Inline 24×24 tactile buttons for Copy (`⌘V`), Reveal in Finder, and Remove.
+/// - Inline 24×24 tactile buttons for AirDrop, Copy (`⌘V`), Reveal in Finder, and Remove.
 public struct ShelfTabView: View {
     @ObservedObject public var store: IslandStateStore
-    @StateObject private var hoverState = HoverFlagState()
+    @StateObject private var hoverState = ShelfActionRailHoverState()
 
     public init(store: IslandStateStore) {
         self.store = store
@@ -19,59 +20,170 @@ public struct ShelfTabView: View {
     private var isNotched: Bool { store.notchMetrics.hasNotch }
 
     public var body: some View {
-        HStack(spacing: isNotched ? 14 : IslandSpacing.md) {
-            dropZoneCard
+        HStack(spacing: isNotched ? 12 : IslandSpacing.md) {
+            dualDropRail
             stashedFilesColumn
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var dropZoneCard: some View {
-        let shape = SquircleCardShape(cornerRadius: IslandRadius.dropZone)
-        let highlighted = store.isDraggingFile || hoverState.isHovered
+    // MARK: - Left Dual Action Rail (暂存文件 + 隔空投送)
+
+    private var dualDropRail: some View {
+        VStack(spacing: 8) {
+            stashDropCard
+            airDropCard
+        }
+        .frame(width: isNotched ? 152 : 134)
+        .frame(maxHeight: .infinity)
+    }
+
+    private var stashDropCard: some View {
+        let shape = SquircleCardShape(cornerRadius: 15)
+        let targeted = hoverState.isStashDropTargeted
+        let highlighted = targeted || hoverState.isStashHovered
 
         return Button {
-            presentFilePicker()
+            presentStashPicker()
         } label: {
-            VStack(spacing: 9) {
+            HStack(spacing: 9) {
                 ZStack {
                     Circle()
-                        .fill(theme.primaryAccent.opacity(highlighted ? 0.24 : 0.14))
-                        .frame(width: 42, height: 42)
+                        .fill(theme.primaryAccent.opacity(highlighted ? 0.26 : 0.14))
+                        .frame(width: 32, height: 32)
                         .overlay(
                             Circle()
-                                .strokeBorder(theme.secondaryAccent.opacity(highlighted ? 0.58 : 0.30), lineWidth: 0.75)
+                                .strokeBorder(theme.secondaryAccent.opacity(highlighted ? 0.60 : 0.30), lineWidth: 0.75)
                         )
 
-                    Image(systemName: store.isDraggingFile ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill")
-                        .font(.system(size: 16, weight: .semibold))
+                    Image(systemName: targeted ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill")
+                        .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(highlighted ? theme.tertiaryAccent : theme.secondaryAccent)
-                        .shadow(color: theme.primaryAccent.opacity(0.45), radius: 5, x: 0, y: 0)
+                        .shadow(color: theme.primaryAccent.opacity(0.45), radius: 4, x: 0, y: 0)
                 }
 
-                VStack(spacing: 2.5) {
-                    Text(store.isDraggingFile ? "松手暂存" : "拖入文件")
-                        .font(IslandTypography.sectionTitle)
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(targeted ? "松手暂存" : "暂存文件")
+                        .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
 
-                    Text("或点击选取")
-                        .font(IslandTypography.micro)
+                    Text("拖入或点击选取")
+                        .font(.system(size: 9.5, weight: .medium))
                         .foregroundStyle(theme.textSecondary)
+                        .lineLimit(1)
                 }
-                .padding(.horizontal, 10)
+
+                Spacer(minLength: 0)
             }
-            .frame(width: isNotched ? 150 : 132)
-            .frame(maxHeight: .infinity)
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(
                 ZStack {
                     shape.fill(highlighted ? theme.surfaceTint : IslandColors.obsidianElevated)
                     RadialGradient(
                         colors: [
-                            IslandColors.roseQuartz.opacity(highlighted ? 0.18 : 0.06),
+                            IslandColors.roseQuartz.opacity(highlighted ? 0.20 : 0.06),
                             Color.clear
                         ],
-                        center: .center,
-                        startRadius: 4,
+                        center: .leading,
+                        startRadius: 2,
+                        endRadius: 84
+                    )
+                    .clipShape(shape)
+                }
+            )
+            .overlay(
+                shape.stroke(
+                    highlighted ? theme.secondaryAccent.opacity(0.78) : IslandColors.hairlineMedium,
+                    style: IslandStroke.dropZoneStyle
+                )
+            )
+            .scaleEffect(targeted ? 1.025 : 1.0)
+            .contentShape(shape)
+        }
+        .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.025))
+        .onHover { hovering in
+            withAnimation(IslandPhysics.microSpring) {
+                hoverState.isStashHovered = hovering
+            }
+        }
+        .modifier(
+            ShelfZoneDropModifier(
+                isEnabled: !store.isSnapshotMode,
+                isTargeted: $hoverState.isStashDropTargeted,
+                onDropURLs: { urls in
+                    _ = store.handleFileDrop(urls: urls)
+                }
+            )
+        )
+        .animation(IslandPhysics.microSpring, value: targeted)
+    }
+
+    private var airDropCard: some View {
+        let shape = SquircleCardShape(cornerRadius: 15)
+        let targeted = hoverState.isAirDropTargeted
+        let highlighted = targeted || hoverState.isAirDropHovered
+
+        return Button {
+            handleAirDropButtonTap()
+        } label: {
+            HStack(spacing: 9) {
+                ZStack {
+                    Circle()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    IslandColors.roseQuartz.opacity(highlighted ? 0.32 : 0.18),
+                                    IslandColors.champagneBlush.opacity(highlighted ? 0.24 : 0.10)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(width: 32, height: 32)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(IslandColors.champagneBlush.opacity(highlighted ? 0.65 : 0.34), lineWidth: 0.75)
+                        )
+
+                    Image(systemName: "dot.radiowaves.left.and.right")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(highlighted ? IslandColors.textPrimary : IslandColors.champagneBlush)
+                        .shadow(color: IslandColors.roseQuartz.opacity(0.55), radius: 5, x: 0, y: 0)
+                }
+
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(targeted ? "松手投送" : "隔空投送")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(1)
+
+                    Text(shelf.isEmpty ? "拖入或选文件" : "拖入或传已暂存")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .foregroundStyle(highlighted ? IslandColors.champagneBlush.opacity(0.88) : theme.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                ZStack {
+                    shape.fill(
+                        highlighted
+                            ? Color(hex: 0xFF5E99, opacity: 0.16)
+                            : Color(hex: 0xFFF5F8, opacity: 0.045)
+                    )
+                    RadialGradient(
+                        colors: [
+                            IslandColors.champagneBlush.opacity(highlighted ? 0.18 : 0.06),
+                            IslandColors.roseQuartz.opacity(highlighted ? 0.14 : 0.04),
+                            Color.clear
+                        ],
+                        center: .leading,
+                        startRadius: 2,
                         endRadius: 90
                     )
                     .clipShape(shape)
@@ -79,18 +191,29 @@ public struct ShelfTabView: View {
             )
             .overlay(
                 shape.stroke(
-                    highlighted ? theme.secondaryAccent.opacity(0.75) : IslandColors.hairlineMedium,
+                    highlighted ? IslandColors.champagneBlush.opacity(0.76) : IslandColors.roseQuartz.opacity(0.32),
                     style: IslandStroke.dropZoneStyle
                 )
             )
+            .scaleEffect(targeted ? 1.025 : 1.0)
             .contentShape(shape)
         }
         .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.025))
         .onHover { hovering in
             withAnimation(IslandPhysics.microSpring) {
-                hoverState.isHovered = hovering
+                hoverState.isAirDropHovered = hovering
             }
         }
+        .modifier(
+            ShelfZoneDropModifier(
+                isEnabled: !store.isSnapshotMode,
+                isTargeted: $hoverState.isAirDropTargeted,
+                onDropURLs: { urls in
+                    _ = store.handleAirDropFiles(urls: urls)
+                }
+            )
+        )
+        .animation(IslandPhysics.microSpring, value: targeted)
     }
 
     private var stashedFilesColumn: some View {
@@ -173,6 +296,7 @@ public struct ShelfTabView: View {
             rowHeight: rowHeight,
             enableDragOut: !store.isSnapshotMode,
             onOpen: { shelf.openItem(id: item.id) },
+            onAirDrop: { store.sendShelfItemViaAirDrop(id: item.id) },
             onCopy: { store.copyShelfItem(id: item.id) },
             onReveal: { shelf.revealInFinder(id: item.id) },
             onRemove: {
@@ -191,7 +315,7 @@ public struct ShelfTabView: View {
             Text("暂存台为空")
                 .font(IslandTypography.body)
                 .foregroundStyle(theme.textSecondary)
-            Text("将任意文件拖至屏幕顶部灵动岛即可暂存")
+            Text("拖文件至顶部刘海，可自由选择暂存或隔空投送")
                 .font(IslandTypography.micro)
                 .foregroundStyle(theme.textTertiary)
         }
@@ -199,7 +323,7 @@ public struct ShelfTabView: View {
         .islandCardSurface(cornerRadius: 14, isHighlighted: false)
     }
 
-    private func presentFilePicker() {
+    private func presentStashPicker() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
@@ -207,6 +331,22 @@ public struct ShelfTabView: View {
         panel.prompt = "暂存到 AuraIsland"
         if panel.runModal() == .OK, !panel.urls.isEmpty {
             _ = store.handleFileDrop(urls: panel.urls)
+        }
+    }
+
+    private func handleAirDropButtonTap() {
+        if !shelf.items.isEmpty {
+            let urls = shelf.items.map(\.url)
+            _ = store.handleAirDropFiles(urls: urls)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.prompt = "隔空投送"
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            _ = store.handleAirDropFiles(urls: panel.urls)
         }
     }
 }
@@ -217,6 +357,7 @@ private struct ShelfFileRowView: View {
     let rowHeight: CGFloat
     let enableDragOut: Bool
     let onOpen: () -> Void
+    let onAirDrop: () -> Void
     let onCopy: () -> Void
     let onReveal: () -> Void
     let onRemove: () -> Void
@@ -259,8 +400,18 @@ private struct ShelfFileRowView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            // Inline 24×24 tactile actions: Copy, Reveal in Finder, Remove
-            HStack(spacing: 4.5) {
+            // Inline 24×24 tactile actions: AirDrop, Copy, Reveal in Finder, Remove
+            HStack(spacing: 4) {
+                actionButton(
+                    symbol: "dot.radiowaves.left.and.right",
+                    helpText: "隔空投送此文件",
+                    isHovered: hoverState.hoveredAction == .airDrop,
+                    isDestructive: false,
+                    action: onAirDrop
+                ) { hovering in
+                    hoverState.hoveredAction = hovering ? .airDrop : (hoverState.hoveredAction == .airDrop ? nil : hoverState.hoveredAction)
+                }
+
                 actionButton(
                     symbol: "doc.on.doc",
                     helpText: "复制文件 (⌘V 粘贴)",
@@ -382,18 +533,69 @@ private struct ShelfFileRowView: View {
 }
 
 private enum ShelfActionKind {
+    case airDrop
     case copy
     case reveal
     case remove
 }
 
 @MainActor
-private final class HoverFlagState: ObservableObject {
-    @Published var isHovered: Bool = false
+private final class ShelfActionRailHoverState: ObservableObject {
+    @Published var isStashHovered: Bool = false
+    @Published var isAirDropHovered: Bool = false
+    @Published var isStashDropTargeted: Bool = false
+    @Published var isAirDropTargeted: Bool = false
 }
 
 @MainActor
 private final class ShelfRowHoverState: ObservableObject {
     @Published var isRowHovered: Bool = false
     @Published var hoveredAction: ShelfActionKind? = nil
+}
+
+private struct ShelfZoneDropModifier: ViewModifier {
+    let isEnabled: Bool
+    @Binding var isTargeted: Bool
+    let onDropURLs: ([URL]) -> Void
+
+    func body(content: Content) -> some View {
+        if isEnabled {
+            content.onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
+                let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
+                guard !fileProviders.isEmpty else { return false }
+
+                let group = DispatchGroup()
+                let lock = NSLock()
+                var resolvedURLs: [URL] = []
+
+                for provider in fileProviders {
+                    group.enter()
+                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                        defer { group.leave() }
+                        var url: URL?
+                        if let data = item as? Data {
+                            url = URL(dataRepresentation: data, relativeTo: nil)
+                        } else if let directURL = item as? URL {
+                            url = directURL
+                        } else if let nsURL = item as? NSURL {
+                            url = nsURL as URL
+                        }
+                        if let validURL = url, validURL.isFileURL {
+                            lock.lock()
+                            resolvedURLs.append(validURL)
+                            lock.unlock()
+                        }
+                    }
+                }
+
+                group.notify(queue: .main) {
+                    guard !resolvedURLs.isEmpty else { return }
+                    onDropURLs(resolvedURLs)
+                }
+                return true
+            }
+        } else {
+            content
+        }
+    }
 }

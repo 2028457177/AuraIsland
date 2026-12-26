@@ -4,6 +4,7 @@ import SwiftUI
 /// 4 duration presets (5 / 15 / 25 / 45 分钟), daily persisted focus stats, and completion sound toggle.
 public struct TimerTabView: View {
     @ObservedObject public var store: IslandStateStore
+    @Namespace private var presetNamespace
 
     public init(store: IslandStateStore) {
         self.store = store
@@ -176,12 +177,12 @@ public struct TimerTabView: View {
                 }
             }
 
-            // 4 Duration Presets: 5 分钟 / 15 分钟 / 25 分钟 / 45 分钟
-            HStack(spacing: 7) {
+            // 4 Duration Presets with sliding matched-geometry rose capsule
+            HStack(spacing: 6) {
                 ForEach(FocusTimerPreset.allCases) { preset in
                     let isSelected = timer.selectedPreset == preset
                     Button {
-                        withAnimation(IslandPhysics.microSpring) {
+                        withAnimation(IslandPhysics.tabSwitchSpring) {
                             timer.selectPreset(preset, autoStart: false)
                         }
                     } label: {
@@ -199,8 +200,25 @@ public struct TimerTabView: View {
                                 .islandTabularNumbers()
                         }
                         .frame(maxWidth: .infinity)
-                        .frame(height: isNotched ? 31 : 28)
-                        .islandPillSurface(isActive: isSelected)
+                        .frame(height: isNotched ? 30 : 28)
+                        .background {
+                            if isSelected {
+                                CapsulePillShape()
+                                    .fill(theme.surfaceTint)
+                                    .overlay(
+                                        CapsulePillShape()
+                                            .strokeBorder(theme.pillBorder, lineWidth: 0.8)
+                                    )
+                                    .matchedGeometryEffect(id: "focusPresetPill", in: presetNamespace)
+                            } else {
+                                CapsulePillShape()
+                                    .fill(IslandColors.obsidianElevated)
+                                    .overlay(
+                                        CapsulePillShape()
+                                            .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.7)
+                                    )
+                            }
+                        }
                     }
                     .buttonStyle(IslandPressButtonStyle())
                 }

@@ -126,6 +126,7 @@ public enum TransientHUDKind: String, Sendable, Equatable {
     case timerCompleted
     case fileStashed
     case fileCopied
+    case airDrop
     case keepAwake
     case screenshot
     case volume
@@ -240,6 +241,14 @@ public final class IslandStateStore: ObservableObject {
         hoverEnterTask?.cancel()
         hoverExitTask?.cancel()
         hudDismissTask?.cancel()
+    }
+
+    /// Broadcasts immediate mouse-up release events from `WindowController` so interactive drags
+    /// snap back instantaneously even if the pointer leaves the island bounds before release.
+    public let dragReleaseSignal = PassthroughSubject<Void, Never>()
+
+    public func notifyMouseReleased() {
+        dragReleaseSignal.send()
     }
 
     // MARK: - Computed Properties
@@ -446,6 +455,44 @@ public final class IslandStateStore: ObservableObject {
         )
     }
 
+    @discardableResult
+    public func handleAirDropFiles(urls: [URL]) -> Bool {
+        withAnimation(IslandPhysics.collapseSpring) {
+            isDraggingFile = false
+        }
+        let validURLs = urls
+            .map(\.standardizedFileURL)
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard !validURLs.isEmpty else { return false }
+
+        let launched = shelf.sendViaAirDrop(urls: validURLs)
+        let title = launched ? "已唤起隔空投送" : "无法使用隔空投送"
+        let subtitle: String
+        if launched {
+            subtitle = validURLs.count == 1
+                ? "正在发送 \(validURLs[0].lastPathComponent)"
+                : "正在发送 \(validURLs.count) 个文件，请选择附近设备"
+        } else {
+            subtitle = "请确认 Wi-Fi 与蓝牙已开启"
+        }
+        showHUD(
+            TransientHUDItem(
+                kind: .airDrop,
+                title: title,
+                subtitle: subtitle,
+                symbolName: "dot.radiowaves.left.and.right",
+                accentHex: launched ? "#FF94BE" : "#FBBF24",
+                duration: 2.6
+            )
+        )
+        return launched
+    }
+
+    public func sendShelfItemViaAirDrop(id: UUID) {
+        guard let item = shelf.items.first(where: { $0.id == id }) else { return }
+        _ = handleAirDropFiles(urls: [item.url])
+    }
+
     // MARK: - Hover & Drag Debounce Logic
 
     public func handleHoverChanged(_ hovering: Bool) {
@@ -484,6 +531,9 @@ public final class IslandStateStore: ObservableObject {
         cancelHoverTasks()
         withAnimation(dragging ? IslandPhysics.peekSpring : IslandPhysics.collapseSpring) {
             isDraggingFile = dragging
+            if dragging && mode == .expanded && activeTab != .shelf {
+                activeTab = .shelf
+            }
         }
     }
 

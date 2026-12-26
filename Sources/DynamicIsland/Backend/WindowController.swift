@@ -258,12 +258,14 @@ public final class IslandWindowController {
     private var cancellables: Set<AnyCancellable> = []
     private var globalClickMonitor: Any?
     private var localClickMonitor: Any?
+    private var localMouseUpMonitor: Any?
     private var globalMouseMoveMonitor: Any?
     private var localMouseMoveMonitor: Any?
     private var dragWakeMonitor: Any?
     private var screenObserver: NSObjectProtocol?
     private var spaceObserver: NSObjectProtocol?
     private var lastTrackedHoverInside: Bool = false
+    private var isLocalDragActive: Bool = false
 
     // Cached drag pasteboard inspection to prevent per-pixel cross-process IPC storms
     private var lastDragPasteboardChangeCount: Int?
@@ -308,6 +310,9 @@ public final class IslandWindowController {
         }
         if let localClickMonitor {
             NSEvent.removeMonitor(localClickMonitor)
+        }
+        if let localMouseUpMonitor {
+            NSEvent.removeMonitor(localMouseUpMonitor)
         }
         if let globalMouseMoveMonitor {
             NSEvent.removeMonitor(globalMouseMoveMonitor)
@@ -362,6 +367,10 @@ public final class IslandWindowController {
             NSEvent.removeMonitor(monitor)
             localClickMonitor = nil
         }
+        if let monitor = localMouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+            localMouseUpMonitor = nil
+        }
         if let monitor = globalMouseMoveMonitor {
             NSEvent.removeMonitor(monitor)
             globalMouseMoveMonitor = nil
@@ -409,7 +418,7 @@ public final class IslandWindowController {
             width: visibleRect.width,
             height: visibleRect.height + 2
         )
-        let shouldCaptureMouse = store.isDraggingFile || captureRect.contains(mouseLocation)
+        let shouldCaptureMouse = store.isDraggingFile || isLocalDragActive || captureRect.contains(mouseLocation)
         let shouldIgnore = !shouldCaptureMouse
         if panel.ignoresMouseEvents != shouldIgnore {
             panel.ignoresMouseEvents = shouldIgnore
@@ -565,8 +574,24 @@ public final class IslandWindowController {
         localClickMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown]
         ) { [weak self] event in
+            let isLeftDown = event.type == .leftMouseDown
             Self.runOnMainActor {
+                if isLeftDown {
+                    self?.isLocalDragActive = true
+                }
                 self?.handleOutsideClickIfNeeded()
+            }
+            return event
+        }
+
+        localMouseUpMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.leftMouseUp]
+        ) { [weak self] event in
+            Self.runOnMainActor {
+                guard let self else { return }
+                self.isLocalDragActive = false
+                self.store.notifyMouseReleased()
+                self.updateMousePassthrough()
             }
             return event
         }
@@ -638,18 +663,22 @@ public final class IslandWindowController {
 
     private func handleGlobalDragEvent(isMouseUp: Bool) {
         if isMouseUp {
+            if isLocalDragActive {
+                isLocalDragActive = false
+                store.notifyMouseReleased()
+            }
             lastDragPasteboardChangeCount = nil
             lastDragContainsFiles = false
             if store.isDraggingFile {
                 store.handleFileDragChanged(false)
-                updateMousePassthrough()
             }
+            updateMousePassthrough()
             return
         }
 
         let mouse = NSEvent.mouseLocation
-        // Fast-path coordinate guard BEFORE touching NSPasteboard: zero IPC when dragging anywhere below the top 120pt strip!
-        let topStripThresholdY = panel.frame.maxY - 120
+        // Fast-path coordinate guard BEFORE touching NSPasteboard: zero IPC when dragging anywhere below the top 160pt strip!
+        let topStripThresholdY = panel.frame.maxY - 160
         guard mouse.y >= topStripThresholdY else {
             if store.isDraggingFile {
                 store.handleFileDragChanged(false)
@@ -681,8 +710,8 @@ public final class IslandWindowController {
             return
         }
 
-        let wakeWidth = max(420, store.notchMetrics.cameraSafeWidth + 220)
-        let wakeHeight = max(108, store.notchMetrics.height + 76)
+        let wakeWidth = max(510, store.notchMetrics.cameraSafeWidth + 305)
+        let wakeHeight = max(148, store.notchMetrics.height + 114)
         let wakeZone = NSRect(
             x: panel.frame.midX - wakeWidth * 0.5,
             y: panel.frame.maxY - wakeHeight,

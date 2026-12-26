@@ -21,8 +21,8 @@ public enum IslandPhysics {
     /// Tactile micro-interaction spring for buttons and theme pills.
     public static let microSpring: Animation = .spring(duration: 0.22, bounce: 0.16)
 
-    /// Elastic snap-back after interactive 360° liquid drag / rubber-band pull.
-    public static let dragReleaseSpring: Animation = .spring(duration: 0.42, bounce: 0.32)
+    /// Instant, crisp elastic snap-back the millisecond the user releases a drag pull.
+    public static let dragReleaseSpring: Animation = .spring(duration: 0.26, bounce: 0.26)
 
     /// Asymmetric content reveal: settles in smoothly slightly after the shell starts opening.
     public static let contentAppearAnimation: Animation = .easeOut(duration: 0.22).delay(0.04)

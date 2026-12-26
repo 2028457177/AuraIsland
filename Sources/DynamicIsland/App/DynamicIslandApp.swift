@@ -310,6 +310,17 @@ enum SnapshotExporter {
                     isPlaying: false,
                     timerRunning: false
                 )
+            },
+            SnapshotSpec(filename: "08_drag_airdrop.png") {
+                let store = IslandStateStore.makeSnapshotStore(
+                    mode: .collapsed,
+                    tab: .shelf,
+                    hasActiveMedia: false,
+                    isPlaying: false,
+                    timerRunning: false
+                )
+                store.isDraggingFile = true
+                return store
             }
         ]
 

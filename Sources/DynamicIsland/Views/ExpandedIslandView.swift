@@ -9,11 +9,17 @@ import SwiftUI
 public struct ExpandedIslandView: View {
     @ObservedObject public var store: IslandStateStore
     public let dimensions: IslandDimensions
+    public let dragParallax: CGSize
     @Namespace private var tabNamespace
 
-    public init(store: IslandStateStore, dimensions: IslandDimensions? = nil) {
+    public init(
+        store: IslandStateStore,
+        dimensions: IslandDimensions? = nil,
+        dragParallax: CGSize = .zero
+    ) {
         self.store = store
         self.dimensions = dimensions ?? store.currentDimensions
+        self.dragParallax = dragParallax
     }
 
     private var theme: IslandTheme { .midnightRose }
@@ -52,30 +58,58 @@ public struct ExpandedIslandView: View {
             .padding(.horizontal, ear)
             .frame(height: notchH)
 
-            // Whisper-thin rose-pearl divider below the notch band
-            Rectangle()
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color.clear,
-                            IslandColors.champagneBlush.opacity(0.08),
-                            IslandColors.champagneBlush.opacity(0.08),
-                            Color.clear
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
+            // Seamless modular workspace deck floating below the pitch-black #000000 hardware notch header.
+            // Receives independent secondary drag inertia while the top notch bar stays bolted to the bezel.
+            let deckShape = SquircleCardShape(cornerRadius: 22)
+            tabContent
+                .id(store.activeTab)
+                .transition(
+                    .asymmetric(
+                        insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .center)),
+                        removal: .opacity
                     )
                 )
-                .frame(height: 0.5)
-                .padding(.horizontal, ear + 18)
-                .padding(.top, 4)
-
-            tabContent
-                .padding(.top, 8)
-                .padding(.leading, dimensions.leadingPadding)
-                .padding(.trailing, dimensions.trailingPadding)
-                .padding(.bottom, dimensions.bottomPadding)
+                .padding(.top, 11)
+                .padding(.horizontal, 14)
+                .padding(.bottom, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(
+                    ZStack {
+                        deckShape.fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(hex: 0x110A10, opacity: 0.72),
+                                    Color(hex: 0x0B060B, opacity: 0.56)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        deckShape.strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    IslandColors.champagneBlush.opacity(0.11),
+                                    IslandColors.roseQuartz.opacity(0.06),
+                                    Color.white.opacity(0.03)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            lineWidth: 0.65
+                        )
+                    }
+                )
+                .padding(.top, 5)
+                .padding(.leading, ear + 11)
+                .padding(.trailing, ear + 11)
+                .padding(.bottom, 11)
+                .offset(x: dragParallax.width * 0.28, y: dragParallax.height * 0.24)
+                .scaleEffect(
+                    x: 1.0 + abs(dragParallax.width) * 0.00045,
+                    y: 1.0 + dragParallax.height * 0.00055,
+                    anchor: .top
+                )
+                .animation(IslandPhysics.tabSwitchSpring, value: store.activeTab)
         }
         .frame(width: dimensions.width, height: dimensions.height, alignment: .top)
     }

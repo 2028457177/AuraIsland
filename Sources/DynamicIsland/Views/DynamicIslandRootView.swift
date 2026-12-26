@@ -85,9 +85,19 @@ public struct DynamicIslandRootView: View {
         // Half of `horizontalExtend` pins the opposite wall while the dragged side stretches out seamlessly.
         let shellOffsetX = pullX * 0.40
         let liquidSkewX = pullX * 0.48
+        let dynamicBottomRadius = dim.bottomCornerRadius + min(6.0, abs(pullX) * 0.12 + pullDown * 0.14)
 
-        let shape = NotchIslandShape(dimensions: dim, liquidSkewX: liquidSkewX)
-        let rimShape = NotchIslandRimShape(dimensions: dim, inset: 0.5, liquidSkewX: liquidSkewX)
+        let shape = NotchIslandShape(
+            bottomCornerRadius: dynamicBottomRadius,
+            topEarRadius: dim.topEarRadius,
+            liquidSkewX: liquidSkewX
+        )
+        let rimShape = NotchIslandRimShape(
+            bottomCornerRadius: dynamicBottomRadius,
+            topEarRadius: dim.topEarRadius,
+            inset: 0.5,
+            liquidSkewX: liquidSkewX
+        )
 
         let activeSurfaceOpacity: Double = showsCollapsed ? 0.0 : 1.0
         let collapsedRimOpacity: Double = (showsCollapsed && !isSilentNotchIdle) ? 0.72 : 0.0
@@ -100,24 +110,41 @@ public struct DynamicIslandRootView: View {
             ? 0.0
             : (isExpanded ? 0.22 : (store.isDraggingFile ? 0.28 : 0.14))
 
+        // Exact pure #000000 hardware top band height so ZERO shimmer, gradient, or rose bloom ever leaks
+        // into the physical MacBook Air M5 notch zone above the workspace deck.
+        let hardwareTopBandHeight: CGFloat = dim.hasHardwareNotch ? (store.notchMetrics.height + 5.0) : 0
+        let topBandRatio = effectiveHeight > 1 ? min(0.45, hardwareTopBandHeight / effectiveHeight) : 0
+        let belowNotchMask = LinearGradient(
+            stops: [
+                .init(color: .clear, location: 0.0),
+                .init(color: .clear, location: topBandRatio),
+                .init(color: .white, location: min(1.0, topBandRatio + 0.06)),
+                .init(color: .white, location: 1.0)
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+
         let modeAnim = IslandPhysics.modeAnimation(for: store.mode)
 
         return ZStack(alignment: .top) {
-            // 1. Permanent pure-black hardware base shell
+            // 1. Permanent pure-black #000000 hardware base shell (100% seamless with physical MacBook notch)
             shape
                 .fill(IslandColors.hardwareBlack)
 
-            // 2. Permanent velvet Midnight Rose obsidian depth layer
+            // 2. Permanent velvet Midnight Rose obsidian depth layer (strictly masked below hardware top band)
             shape
                 .fill(IslandColors.obsidianBodyGradient)
+                .mask(belowNotchMask)
                 .opacity(activeSurfaceOpacity)
 
-            // 3. Permanent subtle lower rose-berry internal atmosphere
-            internalAtmosphereOverlay(dimensions: dim)
+            // 3. Permanent lower rose-berry internal light pool (flows 1.4× toward drag vector, strictly below top band)
+            internalAtmosphereOverlay(dimensions: dim, pullX: pullX, pullY: pullY)
+                .mask(belowNotchMask)
                 .opacity(activeSurfaceOpacity)
                 .clipShape(shape)
 
-            // 4. Permanent champagne-rose specular shimmer (zero-idle-burn when hidden/inactive)
+            // 4. Permanent champagne-rose specular shimmer (strictly masked below hardware top band)
             Color.clear
                 .islandSpecularShimmer(
                     isActive: !store.isSnapshotMode && !showsCollapsed && (isExpanded || store.isHovering || store.isDraggingFile),
@@ -126,15 +153,25 @@ public struct DynamicIslandRootView: View {
                     duration: 6.4,
                     staticProgress: store.isSnapshotMode ? (showsCollapsed ? nil : 0.36) : nil
                 )
+                .mask(belowNotchMask)
                 .opacity(activeSurfaceOpacity)
                 .clipShape(shape)
+
+            // 5. Dedicated mathematical #000000 hardware-bezel top cap guaranteeing the physical notch vanishes
+            if hardwareTopBandHeight > 0 {
+                Rectangle()
+                    .fill(Color.black)
+                    .frame(height: hardwareTopBandHeight)
+                    .allowsHitTesting(false)
+            }
         }
         .frame(width: effectiveWidth, height: effectiveHeight, alignment: .top)
-        // 5. Locked-intrinsic-size child content layers mounted in an overlay so they never deform the shell.
-        // Counter-offset keeps top split-wing header safely clear of the physical camera while subtly following the pull.
+        // 6. Locked-intrinsic-size child content layers mounted in an overlay.
+        // Counter-offset keeps the top hardware split-wing header 100% locked to the physical camera notch,
+        // while `dragParallax` gives the lower workspace independent cushioned liquid inertia!
         .overlay(alignment: .top) {
-            lockedStateContentLayers
-                .offset(x: -shellOffsetX + pullX * 0.18, y: pullY * 0.14)
+            lockedStateContentLayers(dragParallax: CGSize(width: pullX, height: pullY))
+                .offset(x: -shellOffsetX, y: 0)
         }
         .clipShape(shape)
         // Permanent open specular rim for Peek / Expanded / HUD states
@@ -212,15 +249,18 @@ public struct DynamicIslandRootView: View {
             }
         }
         .gesture(islandDragGesture)
-        .modifier(
-            ConditionalFileDropModifier(
-                isEnabled: !store.isSnapshotMode,
-                isTargeted: $interaction.isDropTargeted,
-                onDropProviders: handleDroppedProviders
-            )
-        )
-        .onChange(of: interaction.isDropTargeted) { _, targeted in
-            store.handleFileDragChanged(targeted)
+        .onReceive(store.dragReleaseSignal) { _ in
+            guard interaction.dragTranslation != .zero else { return }
+            withAnimation(IslandPhysics.dragReleaseSpring) {
+                interaction.dragTranslation = .zero
+            }
+        }
+        .onChange(of: store.mode) { _, _ in
+            if interaction.dragTranslation != .zero {
+                withAnimation(IslandPhysics.dragReleaseSpring) {
+                    interaction.dragTranslation = .zero
+                }
+            }
         }
         .animation(modeAnim, value: store.mode)
         .animation(IslandPhysics.hudPopSpring, value: store.transientHUD)
@@ -231,7 +271,7 @@ public struct DynamicIslandRootView: View {
     // MARK: - Locked-Intrinsic-Size Child Content Layers
 
     @ViewBuilder
-    private var lockedStateContentLayers: some View {
+    private func lockedStateContentLayers(dragParallax: CGSize) -> some View {
         let notch = store.notchMetrics
         let expandedDim = IslandLayout.dimensions(for: .expanded, notch: notch)
         let peekDim = IslandLayout.dimensions(for: .peek, notch: notch)
@@ -243,7 +283,7 @@ public struct DynamicIslandRootView: View {
         let dragDim = IslandLayout.dimensions(for: .dragHover, notch: notch)
 
         ZStack(alignment: .top) {
-            ExpandedIslandView(store: store, dimensions: expandedDim)
+            ExpandedIslandView(store: store, dimensions: expandedDim, dragParallax: dragParallax)
                 .compositingGroup()
                 .scaleEffect(isExpanded ? 1.0 : 0.90, anchor: .top)
                 .blur(radius: isExpanded ? 0 : 7)
@@ -255,6 +295,7 @@ public struct DynamicIslandRootView: View {
                 )
 
             PeekIslandView(store: store, dimensions: peekDim)
+                .offset(x: dragParallax.width * 0.22, y: dragParallax.height * 0.18)
                 .compositingGroup()
                 .scaleEffect(showsPeek ? 1.0 : 0.92, anchor: .top)
                 .blur(radius: showsPeek ? 0 : 5)
@@ -307,63 +348,149 @@ public struct DynamicIslandRootView: View {
     }
 
     @ViewBuilder
-    private func internalAtmosphereOverlay(dimensions dim: IslandDimensions) -> some View {
+    private func internalAtmosphereOverlay(dimensions dim: IslandDimensions, pullX: CGFloat, pullY: CGFloat) -> some View {
+        // Liquid light pool shifts 1.4× toward the drag vector so glowing rose atmosphere sloshes inside the obsidian glass.
+        let flowX = 0.5 + (dim.width > 1 ? (pullX / dim.width) * 1.45 : 0)
+        let flowY = 1.12 + (dim.height > 1 ? (pullY / dim.height) * 0.75 : 0)
+
         ZStack {
-            // Subtle velvet-rose ambient wash along lower belly; top 33.5pt hardware notch remains pure #000000
             RadialGradient(
                 colors: [
-                    IslandColors.deepBerryGlow.opacity(isExpanded ? 0.16 : 0.10),
-                    IslandColors.roseQuartz.opacity(isExpanded ? 0.06 : 0.03),
+                    IslandColors.deepBerryGlow.opacity(isExpanded ? 0.18 : 0.11),
+                    IslandColors.roseQuartz.opacity(isExpanded ? 0.075 : 0.035),
                     Color.clear
                 ],
-                center: UnitPoint(x: 0.5, y: 1.12),
+                center: UnitPoint(x: flowX, y: flowY),
                 startRadius: 8,
-                endRadius: dim.width * 0.50
+                endRadius: dim.width * 0.46
             )
 
             RadialGradient(
                 colors: [
-                    IslandColors.roseQuartz.opacity(0.22),
-                    IslandColors.sakuraVelvet.opacity(0.08),
+                    IslandColors.roseQuartz.opacity(0.24),
+                    IslandColors.sakuraVelvet.opacity(0.09),
                     Color.clear
                 ],
-                center: UnitPoint(x: 0.5, y: 0.72),
+                center: UnitPoint(x: 0.5, y: 0.78),
                 startRadius: 4,
-                endRadius: dim.width * 0.42
+                endRadius: dim.width * 0.44
             )
             .opacity(store.isDraggingFile ? 1 : 0)
         }
         .allowsHitTesting(false)
     }
 
+    /// Twin-zone file drop selector presented whenever the user drags files near the Dynamic Island:
+    /// - Left zone: **暂存台** (stash into persistent shelf)
+    /// - Right zone: **隔空投送** (immediately launch native macOS AirDrop)
     private func dragHoverBanner(dimensions dim: IslandDimensions) -> some View {
-        HStack(spacing: IslandSpacing.md) {
-            ZStack {
-                Circle()
-                    .fill(theme.primaryAccent.opacity(0.22))
-                    .frame(width: 36, height: 36)
-                    .overlay(
-                        Circle()
-                            .strokeBorder(theme.secondaryAccent.opacity(0.50), lineWidth: 1)
-                    )
+        HStack(spacing: 10) {
+            dualDropTargetCard(
+                title: interaction.isStashZoneTargeted ? "松手存入暂存台" : "暂存台",
+                subtitle: "随时拖出或 ⌘V 复制",
+                symbol: interaction.isStashZoneTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill",
+                isTargeted: interaction.isStashZoneTargeted,
+                accent: IslandColors.roseQuartz,
+                highlightAccent: IslandColors.sakuraVelvet
+            )
+            .modifier(
+                ConditionalFileDropModifier(
+                    isEnabled: !store.isSnapshotMode,
+                    isTargeted: $interaction.isStashZoneTargeted,
+                    onDropProviders: { providers in
+                        handleDroppedProviders(providers, destination: .shelf)
+                    }
+                )
+            )
 
-                Image(systemName: "tray.and.arrow.down.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(theme.secondaryAccent)
-            }
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("松手暂存到文件台")
-                    .font(IslandTypography.sectionTitle)
-                    .foregroundStyle(theme.textPrimary)
-                Text("支持随时拖拽到微信、邮件或访达")
-                    .font(IslandTypography.micro)
-                    .foregroundStyle(theme.textSecondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            dualDropTargetCard(
+                title: interaction.isAirDropZoneTargeted ? "松手立即隔空投送" : "隔空投送",
+                subtitle: "直接发送至附近设备",
+                symbol: "dot.radiowaves.left.and.right",
+                isTargeted: interaction.isAirDropZoneTargeted,
+                accent: IslandColors.champagneBlush,
+                highlightAccent: IslandColors.roseQuartz
+            )
+            .modifier(
+                ConditionalFileDropModifier(
+                    isEnabled: !store.isSnapshotMode,
+                    isTargeted: $interaction.isAirDropZoneTargeted,
+                    onDropProviders: { providers in
+                        handleDroppedProviders(providers, destination: .airDrop)
+                    }
+                )
+            )
         }
         .padding(dim.contentPadding)
         .frame(width: dim.width, height: dim.height, alignment: .bottom)
+    }
+
+    private func dualDropTargetCard(
+        title: String,
+        subtitle: String,
+        symbol: String,
+        isTargeted: Bool,
+        accent: Color,
+        highlightAccent: Color
+    ) -> some View {
+        let cardShape = SquircleCardShape(cornerRadius: 16)
+        return HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(accent.opacity(isTargeted ? 0.28 : 0.16))
+                    .frame(width: 36, height: 36)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(accent.opacity(isTargeted ? 0.72 : 0.36), lineWidth: 0.8)
+                    )
+
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(isTargeted ? IslandColors.textPrimary : accent)
+                    .shadow(color: highlightAccent.opacity(0.60), radius: 5, x: 0, y: 0)
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                    .lineLimit(1)
+                Text(subtitle)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(isTargeted ? IslandColors.champagneBlush : theme.textSecondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(
+            ZStack {
+                cardShape.fill(
+                    isTargeted
+                        ? accent.opacity(0.18)
+                        : Color(hex: 0xFFF5F8, opacity: 0.05)
+                )
+                RadialGradient(
+                    colors: [
+                        accent.opacity(isTargeted ? 0.22 : 0.07),
+                        Color.clear
+                    ],
+                    center: .leading,
+                    startRadius: 2,
+                    endRadius: 100
+                )
+                .clipShape(cardShape)
+            }
+        )
+        .overlay(
+            cardShape.stroke(
+                isTargeted ? accent.opacity(0.85) : IslandColors.hairlineMedium,
+                style: IslandStroke.dropZoneStyle
+            )
+        )
+        .scaleEffect(isTargeted ? 1.03 : 1.0)
+        .animation(IslandPhysics.microSpring, value: isTargeted)
     }
 
     private var islandDragGesture: some Gesture {
@@ -390,7 +517,12 @@ public struct DynamicIslandRootView: View {
             }
     }
 
-    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+    private enum DropDestination {
+        case shelf
+        case airDrop
+    }
+
+    private func handleDroppedProviders(_ providers: [NSItemProvider], destination: DropDestination) -> Bool {
         let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
         guard !fileProviders.isEmpty else { return false }
 
@@ -423,9 +555,14 @@ public struct DynamicIslandRootView: View {
                 store.handleFileDragChanged(false)
                 return
             }
-            _ = store.handleFileDrop(urls: resolvedURLs)
-            if store.mode == .expanded {
-                store.selectTab(.shelf)
+            switch destination {
+            case .shelf:
+                _ = store.handleFileDrop(urls: resolvedURLs)
+                if store.mode == .expanded {
+                    store.selectTab(.shelf)
+                }
+            case .airDrop:
+                _ = store.handleAirDropFiles(urls: resolvedURLs)
             }
         }
 
@@ -436,7 +573,8 @@ public struct DynamicIslandRootView: View {
 @MainActor
 private final class RootInteractionState: ObservableObject {
     @Published var dragTranslation: CGSize = .zero
-    @Published var isDropTargeted: Bool = false
+    @Published var isStashZoneTargeted: Bool = false
+    @Published var isAirDropZoneTargeted: Bool = false
 }
 
 private struct ConditionalFileDropModifier: ViewModifier {
