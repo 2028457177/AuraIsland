@@ -187,25 +187,6 @@ public struct ExpandedIslandView: View {
             }
             .buttonStyle(IslandPressButtonStyle())
             .help(store.isPinned ? "取消固定" : "固定展开")
-
-            Button {
-                store.collapse(force: true)
-            } label: {
-                Image(systemName: "chevron.up")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(theme.textSecondary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        Circle()
-                            .fill(IslandColors.obsidianElevated)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(IslandColors.hairlineSubtle, lineWidth: 0.75)
-                            )
-                    )
-            }
-            .buttonStyle(IslandPressButtonStyle())
-            .help("收起灵动岛 (⌥Space)")
         }
     }
 
