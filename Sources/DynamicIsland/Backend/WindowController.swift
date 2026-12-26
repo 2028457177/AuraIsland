@@ -267,7 +267,10 @@ public final class IslandWindowController {
     private var lastTrackedHoverInside: Bool = false
     private var isLocalDragActive: Bool = false
 
-    // Cached drag pasteboard inspection to prevent per-pixel cross-process IPC storms
+    // Baseline & cached drag pasteboard changeCounts:
+    // macOS never clears `NSPasteboard(name: .drag)` after a file drop; comparing against
+    // `baselineDragChangeCount` guarantees normal window drags / text selections NEVER falsely wake the file tray.
+    private var baselineDragChangeCount: Int = NSPasteboard(name: .drag).changeCount
     private var lastDragPasteboardChangeCount: Int?
     private var lastDragContainsFiles: Bool = false
 
@@ -295,6 +298,7 @@ public final class IslandWindowController {
         )
 
         self.panel.contentView = self.hostingView
+        self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
 
         positionPanelOnActiveScreen()
         bindStoreGeometry()
@@ -525,6 +529,11 @@ public final class IslandWindowController {
             .combineLatest(store.$transientHUD, store.$isDraggingFile, store.$notchMetrics)
             .sink { [weak self] mode, hud, isDragging, metrics in
                 guard let self else { return }
+                if !isDragging {
+                    self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
+                    self.lastDragPasteboardChangeCount = nil
+                    self.lastDragContainsFiles = false
+                }
                 // Synchronously lock interactiveSize to target mode dimensions using emitted willSet values
                 // so mid-animation hover tracking never drops out or lags behind by one transition.
                 self.hostingView.minimumNotchSize = CGSize(width: metrics.width, height: metrics.height)
@@ -590,6 +599,9 @@ public final class IslandWindowController {
             Self.runOnMainActor {
                 guard let self else { return }
                 self.isLocalDragActive = false
+                self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
+                self.lastDragPasteboardChangeCount = nil
+                self.lastDragContainsFiles = false
                 self.store.notifyMouseReleased()
                 self.updateMousePassthrough()
             }
@@ -683,6 +695,7 @@ public final class IslandWindowController {
                 isLocalDragActive = false
                 store.notifyMouseReleased()
             }
+            baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
             lastDragPasteboardChangeCount = nil
             lastDragContainsFiles = false
             if store.isDraggingFile {
@@ -703,9 +716,19 @@ public final class IslandWindowController {
             return
         }
 
-        // Cache pasteboard inspection by changeCount so each drag session queries NSPasteboard at most once.
+        // Only wake if `NSPasteboard(name: .drag).changeCount` ACTUALLY incremented since the last completed drag!
+        // Normal window moves, text selections, and scrollbar drags never increment `.drag` changeCount,
+        // completely preventing stale file URLs from an earlier drag from triggering false popups.
         let pasteboard = NSPasteboard(name: .drag)
         let currentChangeCount = pasteboard.changeCount
+        guard currentChangeCount != baselineDragChangeCount else {
+            if store.isDraggingFile {
+                store.handleFileDragChanged(false)
+                updateMousePassthrough(for: mouse)
+            }
+            return
+        }
+
         let hasFiles: Bool
         if lastDragPasteboardChangeCount == currentChangeCount {
             hasFiles = lastDragContainsFiles
