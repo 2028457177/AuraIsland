@@ -15,26 +15,31 @@ import SwiftUI
 public struct NotchIslandShape: Shape, Sendable {
     public var bottomCornerRadius: CGFloat
     public var topEarRadius: CGFloat
+    public var liquidSkewX: CGFloat
 
     public init(
         bottomCornerRadius: CGFloat = IslandLayout.hardwareNotchBottomRadius,
-        topEarRadius: CGFloat = IslandLayout.hardwareNotchTopEarRadius
+        topEarRadius: CGFloat = IslandLayout.hardwareNotchTopEarRadius,
+        liquidSkewX: CGFloat = 0
     ) {
         self.bottomCornerRadius = bottomCornerRadius
         self.topEarRadius = topEarRadius
+        self.liquidSkewX = liquidSkewX
     }
 
     /// Convenience initializer accepting an `IslandDimensions` preset directly.
-    public init(dimensions: IslandDimensions) {
+    public init(dimensions: IslandDimensions, liquidSkewX: CGFloat = 0) {
         self.bottomCornerRadius = dimensions.bottomCornerRadius
         self.topEarRadius = dimensions.topEarRadius
+        self.liquidSkewX = liquidSkewX
     }
 
-    public var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(bottomCornerRadius, topEarRadius) }
+    public var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(bottomCornerRadius, topEarRadius), liquidSkewX) }
         set {
-            bottomCornerRadius = newValue.first
-            topEarRadius = newValue.second
+            bottomCornerRadius = newValue.first.first
+            topEarRadius = newValue.first.second
+            liquidSkewX = newValue.second
         }
     }
 
@@ -43,17 +48,18 @@ public struct NotchIslandShape: Shape, Sendable {
             rect: rect,
             bottomCornerRadius: bottomCornerRadius,
             topEarRadius: topEarRadius,
-            inset: 0
+            inset: 0,
+            liquidSkewX: liquidSkewX
         )
         guard metrics.isValid else { return Path() }
 
         var path = Path()
 
-        // Top bezel edge: left outer ear tip -> right outer ear tip
+        // Top bezel edge: left outer ear tip -> right outer ear tip (strictly welded to y = 0)
         path.move(to: CGPoint(x: metrics.minX, y: metrics.minY))
         path.addLine(to: CGPoint(x: metrics.maxX, y: metrics.minY))
 
-        // Top-right concave ear: curves smoothly from top bezel into right vertical wall
+        // Top-right concave ear: curves smoothly from top bezel into right wall
         if metrics.ear > 0.001 {
             path.addCurve(
                 to: CGPoint(x: metrics.rightWallX, y: metrics.minY + metrics.ear),
@@ -62,34 +68,56 @@ public struct NotchIslandShape: Shape, Sendable {
             )
         }
 
-        // Right vertical wall down to bottom-right continuous corner entry
-        path.addLine(to: CGPoint(x: metrics.rightWallX, y: metrics.maxY - metrics.dVert))
+        // Right wall: vertical or smooth liquid S-curve down to skewed bottom-right corner entry
+        let rightWallTopY = metrics.minY + metrics.ear
+        let rightWallBotY = metrics.maxY - metrics.dVert
+        if abs(metrics.skewX) > 0.01 && rightWallBotY > rightWallTopY + 1 {
+            let midY = (rightWallTopY + rightWallBotY) * 0.5
+            path.addCurve(
+                to: CGPoint(x: metrics.bottomRightWallX, y: rightWallBotY),
+                control1: CGPoint(x: metrics.rightWallX, y: midY),
+                control2: CGPoint(x: metrics.bottomRightWallX, y: midY)
+            )
+        } else {
+            path.addLine(to: CGPoint(x: metrics.bottomRightWallX, y: rightWallBotY))
+        }
 
         // Bottom-right Apple-style continuous corner
         if metrics.bottomRadius > 0.001 {
             path.addCurve(
-                to: CGPoint(x: metrics.rightWallX - metrics.dHoriz, y: metrics.maxY),
-                control1: CGPoint(x: metrics.rightWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC)),
-                control2: CGPoint(x: metrics.rightWallX - metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY)
+                to: CGPoint(x: metrics.bottomRightWallX - metrics.dHoriz, y: metrics.maxY),
+                control1: CGPoint(x: metrics.bottomRightWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC)),
+                control2: CGPoint(x: metrics.bottomRightWallX - metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY)
             )
         }
 
         // Bottom horizontal edge
-        path.addLine(to: CGPoint(x: metrics.leftWallX + metrics.dHoriz, y: metrics.maxY))
+        path.addLine(to: CGPoint(x: metrics.bottomLeftWallX + metrics.dHoriz, y: metrics.maxY))
 
         // Bottom-left Apple-style continuous corner
         if metrics.bottomRadius > 0.001 {
             path.addCurve(
-                to: CGPoint(x: metrics.leftWallX, y: metrics.maxY - metrics.dVert),
-                control1: CGPoint(x: metrics.leftWallX + metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY),
-                control2: CGPoint(x: metrics.leftWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC))
+                to: CGPoint(x: metrics.bottomLeftWallX, y: metrics.maxY - metrics.dVert),
+                control1: CGPoint(x: metrics.bottomLeftWallX + metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY),
+                control2: CGPoint(x: metrics.bottomLeftWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC))
             )
         }
 
-        // Left vertical wall up to top-left concave ear start
-        path.addLine(to: CGPoint(x: metrics.leftWallX, y: metrics.minY + metrics.ear))
+        // Left wall: vertical or smooth liquid S-curve up to top-left concave ear start
+        let leftWallTopY = metrics.minY + metrics.ear
+        let leftWallBotY = metrics.maxY - metrics.dVert
+        if abs(metrics.skewX) > 0.01 && leftWallBotY > leftWallTopY + 1 {
+            let midY = (leftWallTopY + leftWallBotY) * 0.5
+            path.addCurve(
+                to: CGPoint(x: metrics.leftWallX, y: leftWallTopY),
+                control1: CGPoint(x: metrics.bottomLeftWallX, y: midY),
+                control2: CGPoint(x: metrics.leftWallX, y: midY)
+            )
+        } else {
+            path.addLine(to: CGPoint(x: metrics.leftWallX, y: leftWallTopY))
+        }
 
-        // Top-left concave ear: curves smoothly from left vertical wall into top bezel
+        // Top-left concave ear: curves smoothly from left wall into top bezel
         if metrics.ear > 0.001 {
             path.addCurve(
                 to: CGPoint(x: metrics.minX, y: metrics.minY),
@@ -115,28 +143,33 @@ public struct NotchIslandRimShape: Shape, Sendable {
     public var bottomCornerRadius: CGFloat
     public var topEarRadius: CGFloat
     public var inset: CGFloat
+    public var liquidSkewX: CGFloat
 
     public init(
         bottomCornerRadius: CGFloat = IslandLayout.hardwareNotchBottomRadius,
         topEarRadius: CGFloat = IslandLayout.hardwareNotchTopEarRadius,
-        inset: CGFloat = 0.5
+        inset: CGFloat = 0.5,
+        liquidSkewX: CGFloat = 0
     ) {
         self.bottomCornerRadius = bottomCornerRadius
         self.topEarRadius = topEarRadius
         self.inset = inset
+        self.liquidSkewX = liquidSkewX
     }
 
-    public init(dimensions: IslandDimensions, inset: CGFloat = 0.5) {
+    public init(dimensions: IslandDimensions, inset: CGFloat = 0.5, liquidSkewX: CGFloat = 0) {
         self.bottomCornerRadius = dimensions.bottomCornerRadius
         self.topEarRadius = dimensions.topEarRadius
         self.inset = inset
+        self.liquidSkewX = liquidSkewX
     }
 
-    public var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(bottomCornerRadius, topEarRadius) }
+    public var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { AnimatablePair(AnimatablePair(bottomCornerRadius, topEarRadius), liquidSkewX) }
         set {
-            bottomCornerRadius = newValue.first
-            topEarRadius = newValue.second
+            bottomCornerRadius = newValue.first.first
+            topEarRadius = newValue.first.second
+            liquidSkewX = newValue.second
         }
     }
 
@@ -145,7 +178,8 @@ public struct NotchIslandRimShape: Shape, Sendable {
             rect: rect,
             bottomCornerRadius: bottomCornerRadius,
             topEarRadius: topEarRadius,
-            inset: inset
+            inset: inset,
+            liquidSkewX: liquidSkewX
         )
         guard metrics.isValid else { return Path() }
 
@@ -166,32 +200,52 @@ public struct NotchIslandRimShape: Shape, Sendable {
             path.addLine(to: CGPoint(x: metrics.leftWallX, y: metrics.minY + metrics.ear))
         }
 
-        // Left vertical wall down to bottom-left continuous corner
-        path.addLine(to: CGPoint(x: metrics.leftWallX, y: metrics.maxY - metrics.dVert))
+        // Left wall down to bottom-left continuous corner (liquid S-curve when skewed)
+        let wallTopY = metrics.minY + metrics.ear
+        let wallBotY = metrics.maxY - metrics.dVert
+        if abs(metrics.skewX) > 0.01 && wallBotY > wallTopY + 1 {
+            let midY = (wallTopY + wallBotY) * 0.5
+            path.addCurve(
+                to: CGPoint(x: metrics.bottomLeftWallX, y: wallBotY),
+                control1: CGPoint(x: metrics.leftWallX, y: midY),
+                control2: CGPoint(x: metrics.bottomLeftWallX, y: midY)
+            )
+        } else {
+            path.addLine(to: CGPoint(x: metrics.bottomLeftWallX, y: wallBotY))
+        }
 
         // Bottom-left continuous corner
         if metrics.bottomRadius > 0.001 {
             path.addCurve(
-                to: CGPoint(x: metrics.leftWallX + metrics.dHoriz, y: metrics.maxY),
-                control1: CGPoint(x: metrics.leftWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC)),
-                control2: CGPoint(x: metrics.leftWallX + metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY)
+                to: CGPoint(x: metrics.bottomLeftWallX + metrics.dHoriz, y: metrics.maxY),
+                control1: CGPoint(x: metrics.bottomLeftWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC)),
+                control2: CGPoint(x: metrics.bottomLeftWallX + metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY)
             )
         }
 
         // Bottom horizontal edge
-        path.addLine(to: CGPoint(x: metrics.rightWallX - metrics.dHoriz, y: metrics.maxY))
+        path.addLine(to: CGPoint(x: metrics.bottomRightWallX - metrics.dHoriz, y: metrics.maxY))
 
         // Bottom-right continuous corner
         if metrics.bottomRadius > 0.001 {
             path.addCurve(
-                to: CGPoint(x: metrics.rightWallX, y: metrics.maxY - metrics.dVert),
-                control1: CGPoint(x: metrics.rightWallX - metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY),
-                control2: CGPoint(x: metrics.rightWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC))
+                to: CGPoint(x: metrics.bottomRightWallX, y: metrics.maxY - metrics.dVert),
+                control1: CGPoint(x: metrics.bottomRightWallX - metrics.dHoriz * (1 - metrics.cornerC), y: metrics.maxY),
+                control2: CGPoint(x: metrics.bottomRightWallX, y: metrics.maxY - metrics.dVert * (1 - metrics.cornerC))
             )
         }
 
-        // Right vertical wall up to top-right concave ear
-        path.addLine(to: CGPoint(x: metrics.rightWallX, y: metrics.minY + metrics.ear))
+        // Right wall up to top-right concave ear (liquid S-curve when skewed)
+        if abs(metrics.skewX) > 0.01 && wallBotY > wallTopY + 1 {
+            let midY = (wallTopY + wallBotY) * 0.5
+            path.addCurve(
+                to: CGPoint(x: metrics.rightWallX, y: wallTopY),
+                control1: CGPoint(x: metrics.bottomRightWallX, y: midY),
+                control2: CGPoint(x: metrics.rightWallX, y: midY)
+            )
+        } else {
+            path.addLine(to: CGPoint(x: metrics.rightWallX, y: wallTopY))
+        }
 
         // Right concave ear flaring out to top-right tip
         if metrics.ear > 0.001 {
@@ -269,13 +323,22 @@ private struct NotchGeometryMetrics: Sendable {
     let ear: CGFloat
     let leftWallX: CGFloat
     let rightWallX: CGFloat
+    let bottomLeftWallX: CGFloat
+    let bottomRightWallX: CGFloat
+    let skewX: CGFloat
     let bottomRadius: CGFloat
     let dVert: CGFloat
     let dHoriz: CGFloat
     let cornerC: CGFloat = 0.64
     let earK: CGFloat = 0.58
 
-    init(rect: CGRect, bottomCornerRadius: CGFloat, topEarRadius: CGFloat, inset: CGFloat) {
+    init(
+        rect: CGRect,
+        bottomCornerRadius: CGFloat,
+        topEarRadius: CGFloat,
+        inset: CGFloat,
+        liquidSkewX: CGFloat = 0
+    ) {
         let clampedInset = max(0, inset)
         let w = rect.width
         let h = rect.height - clampedInset
@@ -290,6 +353,9 @@ private struct NotchGeometryMetrics: Sendable {
             self.ear = 0
             self.leftWallX = 0
             self.rightWallX = 0
+            self.bottomLeftWallX = 0
+            self.bottomRightWallX = 0
+            self.skewX = 0
             self.bottomRadius = 0
             self.dVert = 0
             self.dHoriz = 0
@@ -304,6 +370,10 @@ private struct NotchGeometryMetrics: Sendable {
         let leadFactor: CGFloat = 1.16
         let availableVert = max(0, h - safeEar)
         let availableHoriz = innerBodyWidth * 0.5
+        let resolvedDVert = min(safeBottomR * leadFactor, availableVert)
+        let wallSpan = max(0, availableVert - resolvedDVert)
+        let maxSafeSkew = min(20.0, wallSpan * 0.42)
+        let resolvedSkew = max(-maxSafeSkew, min(maxSafeSkew, liquidSkewX))
 
         self.isValid = true
         self.minX = rect.minX
@@ -312,10 +382,15 @@ private struct NotchGeometryMetrics: Sendable {
         self.maxY = rect.maxY - clampedInset
         self.inset = clampedInset
         self.ear = safeEar
-        self.leftWallX = rect.minX + safeEar + clampedInset
-        self.rightWallX = rect.maxX - safeEar - clampedInset
+        let lWall = rect.minX + safeEar + clampedInset
+        let rWall = rect.maxX - safeEar - clampedInset
+        self.leftWallX = lWall
+        self.rightWallX = rWall
+        self.bottomLeftWallX = lWall + resolvedSkew
+        self.bottomRightWallX = rWall + resolvedSkew
+        self.skewX = resolvedSkew
         self.bottomRadius = safeBottomR
-        self.dVert = min(safeBottomR * leadFactor, availableVert)
+        self.dVert = resolvedDVert
         self.dHoriz = min(safeBottomR * leadFactor, availableHoriz)
     }
 }

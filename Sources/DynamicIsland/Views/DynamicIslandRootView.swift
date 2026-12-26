@@ -59,20 +59,35 @@ public struct DynamicIslandRootView: View {
 
     private var islandBody: some View {
         let dim = dimensions
-        let shape = NotchIslandShape(dimensions: dim)
-        let rimShape = NotchIslandRimShape(dimensions: dim, inset: 0.5)
 
-        // True liquid bottom-stretch physics: top edge (y = 0) stays 100% welded to the screen bezel;
-        // only vertical-dominant pulls elastically stretch the bottom edge with subtle volume-preserving taper.
-        let rawVerticalPull = interaction.verticalPull
-        let pullDown = IslandPhysics.rubberBandOffset(max(0, rawVerticalPull), limit: 22, resistance: 0.48)
-        let pullUp = IslandPhysics.rubberBandOffset(min(0, rawVerticalPull), limit: 8, resistance: 0.35)
+        // True 360° directional liquid-mercury deformation:
+        // - Top bezel (y = 0) stays 100% welded to the screen top edge (offset.y == 0 always).
+        // - Dragging down stretches the bottom belly; dragging up compresses with outward side bulge.
+        // - Dragging left/right asymmetrically extends the pulled wall outward (keeping the opposite wall pinned)
+        //   AND applies smooth liquid S-curve bottom skew (`liquidSkewX`) toward the exact cursor vector!
+        let drag = interaction.dragTranslation
+        let pullX = IslandPhysics.rubberBandOffset(drag.width, limit: 30, resistance: 0.50)
+        let pullDown = IslandPhysics.rubberBandOffset(max(0, drag.height), limit: 26, resistance: 0.48)
+        let pullUp = IslandPhysics.rubberBandOffset(min(0, drag.height), limit: 12, resistance: 0.38)
+        let pullY = pullDown + pullUp
+
         let minSafeHeight: CGFloat = store.notchMetrics.hasNotch ? store.notchMetrics.height : 32
         let minSafeWidth: CGFloat = store.notchMetrics.hasNotch
             ? (store.notchMetrics.width + dim.topEarRadius * 2)
             : (dim.width * 0.92)
-        let effectiveHeight = max(minSafeHeight, dim.height + pullDown + pullUp)
-        let effectiveWidth = max(minSafeWidth, dim.width - pullDown * 0.18)
+
+        let horizontalExtend = abs(pullX) * 0.80
+        let effectiveHeight = max(minSafeHeight, dim.height + pullY)
+        let effectiveWidth = max(
+            minSafeWidth,
+            dim.width + horizontalExtend - pullDown * 0.16 + abs(pullUp) * 0.28
+        )
+        // Half of `horizontalExtend` pins the opposite wall while the dragged side stretches out seamlessly.
+        let shellOffsetX = pullX * 0.40
+        let liquidSkewX = pullX * 0.48
+
+        let shape = NotchIslandShape(dimensions: dim, liquidSkewX: liquidSkewX)
+        let rimShape = NotchIslandRimShape(dimensions: dim, inset: 0.5, liquidSkewX: liquidSkewX)
 
         let activeSurfaceOpacity: Double = showsCollapsed ? 0.0 : 1.0
         let collapsedRimOpacity: Double = (showsCollapsed && !isSilentNotchIdle) ? 0.72 : 0.0
@@ -115,9 +130,11 @@ public struct DynamicIslandRootView: View {
                 .clipShape(shape)
         }
         .frame(width: effectiveWidth, height: effectiveHeight, alignment: .top)
-        // 5. Locked-intrinsic-size child content layers mounted in an overlay so they never deform the shell
+        // 5. Locked-intrinsic-size child content layers mounted in an overlay so they never deform the shell.
+        // Counter-offset keeps top split-wing header safely clear of the physical camera while subtly following the pull.
         .overlay(alignment: .top) {
             lockedStateContentLayers
+                .offset(x: -shellOffsetX + pullX * 0.18, y: pullY * 0.14)
         }
         .clipShape(shape)
         // Permanent open specular rim for Peek / Expanded / HUD states
@@ -180,6 +197,7 @@ public struct DynamicIslandRootView: View {
             x: 0,
             y: showsCollapsed ? 0 : IslandShadow.contactY
         )
+        .offset(x: shellOffsetX, y: 0)
         .contentShape(shape)
         .modifier(
             ConditionalHoverModifier(
@@ -193,7 +211,7 @@ public struct DynamicIslandRootView: View {
                 store.expand()
             }
         }
-        .simultaneousGesture(islandDragGesture)
+        .gesture(islandDragGesture)
         .modifier(
             ConditionalFileDropModifier(
                 isEnabled: !store.isSnapshotMode,
@@ -349,22 +367,10 @@ public struct DynamicIslandRootView: View {
     }
 
     private var islandDragGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 10)
             .onChanged { value in
                 guard !store.isSnapshotMode else { return }
-                let dx = abs(value.translation.width)
-                let dy = abs(value.translation.height)
-                // Only engage liquid vertical stretch when gesture is predominantly vertical,
-                // preventing any interference with horizontal volume slider or media scrubber drags.
-                guard dy > dx * 1.15 else {
-                    if interaction.verticalPull != 0 {
-                        withAnimation(IslandPhysics.dragReleaseSpring) {
-                            interaction.verticalPull = 0
-                        }
-                    }
-                    return
-                }
-                interaction.verticalPull = value.translation.height
+                interaction.dragTranslation = value.translation
             }
             .onEnded { value in
                 guard !store.isSnapshotMode else { return }
@@ -372,13 +378,14 @@ public struct DynamicIslandRootView: View {
                 let dy = abs(value.translation.height)
                 let vertical = value.translation.height
                 withAnimation(IslandPhysics.dragReleaseSpring) {
-                    interaction.verticalPull = 0
+                    interaction.dragTranslation = .zero
                 }
-                guard dy > dx * 1.15 else { return }
-                if vertical > 28 && store.mode != .expanded {
-                    store.expand()
-                } else if vertical < -26 && store.mode == .expanded {
-                    store.collapse(force: true)
+                if dy > dx * 1.15 {
+                    if vertical > 28 && store.mode != .expanded {
+                        store.expand()
+                    } else if vertical < -26 && store.mode == .expanded {
+                        store.collapse(force: true)
+                    }
                 }
             }
     }
@@ -428,7 +435,7 @@ public struct DynamicIslandRootView: View {
 
 @MainActor
 private final class RootInteractionState: ObservableObject {
-    @Published var verticalPull: CGFloat = 0
+    @Published var dragTranslation: CGSize = .zero
     @Published var isDropTargeted: Bool = false
 }
 

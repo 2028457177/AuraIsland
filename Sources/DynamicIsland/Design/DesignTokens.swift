@@ -646,8 +646,8 @@ public enum IslandLayout {
     )
 
     /// Recommended hosting NSPanel canvas size (leaves generous margin for 604×266 hardware-notch
-    /// expanded mode + floating HUD below + outer ambient glow, shadows, and spring overshoot).
-    public static let panelCanvasSize = CGSize(width: 680, height: 372)
+    /// expanded mode + 360° directional liquid pull + floating HUD below + ambient glow and shadows).
+    public static let panelCanvasSize = CGSize(width: 740, height: 396)
 
     /// Center safe gap reference in non-notch collapsed mode.
     public static let collapsedNotchCenterGap: CGFloat = 112
