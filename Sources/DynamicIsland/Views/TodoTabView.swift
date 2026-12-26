@@ -90,7 +90,11 @@ public struct TodoTabView: View {
                 }
 
                 VStack(spacing: 1) {
-                    if allDone {
+                    if todo.totalCount == 0 {
+                        Image(systemName: "checklist")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(theme.secondaryAccent)
+                    } else if allDone {
                         Image(systemName: "checkmark")
                             .font(.system(size: 16, weight: .bold))
                             .foregroundStyle(IslandColors.statusSuccess)
@@ -102,9 +106,9 @@ public struct TodoTabView: View {
                             .font(.system(size: store.isThemePickerOpen ? 13 : 15, weight: .bold, design: theme.usesTechnicalTypography ? .monospaced : .rounded))
                             .foregroundStyle(theme.textPrimary)
                             .islandTabularNumbers()
-                        Text(todo.pendingCount == 0 ? "空清单" : "待办 \(todo.pendingCount)")
+                        Text("待办 \(todo.pendingCount)")
                             .font(.system(size: 9, weight: .medium))
-                            .foregroundStyle(todo.pendingCount > 0 ? theme.primaryAccent : theme.textTertiary)
+                            .foregroundStyle(theme.primaryAccent)
                             .islandTabularNumbers()
                     }
                 }
@@ -318,19 +322,30 @@ public struct TodoTabView: View {
     }
 
     private var emptyTodoPlaceholder: some View {
-        VStack(spacing: 4) {
-            Image(systemName: uiState.showPendingOnly ? "checkmark.seal.fill" : "checklist")
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(uiState.showPendingOnly ? IslandColors.statusSuccess.opacity(0.85) : theme.primaryAccent.opacity(0.65))
-            Text(uiState.showPendingOnly ? "未完成待办已清空" : "暂无待办事项")
-                .font(IslandTypography.body)
-                .foregroundStyle(theme.textSecondary)
-            Text(uiState.showPendingOnly ? "今天安排的任务都已经搞定了" : "点击上方输入框，随手记下要做的事")
-                .font(IslandTypography.micro)
-                .foregroundStyle(theme.textTertiary)
+        let finished = uiState.showPendingOnly && todo.totalCount > 0
+        return Button {
+            guard !store.isSnapshotMode else { return }
+            store.setEditingTodo(true)
+        } label: {
+            HStack(spacing: 4) {
+                EmptyStateIllustration(subject: finished ? .complete : .tasks,
+                                       theme: theme, highlighted: uiState.emptyHovered)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(finished ? "全部完成" : "还没有待办")
+                        .font(IslandTypography.sectionTitle)
+                        .foregroundStyle(theme.textPrimary)
+                    Text("点击这里，记下一件事")
+                        .font(IslandTypography.caption)
+                        .foregroundStyle(theme.textSecondary)
+                }
+                .padding(.trailing, 16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .islandCardSurface(theme: theme, cornerRadius: 14, isHighlighted: false)
+        .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.015))
+        .onHover { uiState.emptyHovered = $0 }
+        .help("添加待办")
     }
 
     private func submitDraft() {
@@ -351,6 +366,7 @@ private final class TodoTabUIState: ObservableObject {
     @Published var draftTitle: String = ""
     @Published var draftIsHighPriority: Bool = false
     @Published var showPendingOnly: Bool = false
+    @Published var emptyHovered = false
 }
 
 @MainActor

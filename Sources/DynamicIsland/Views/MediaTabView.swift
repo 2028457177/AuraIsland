@@ -27,89 +27,70 @@ public struct MediaTabView: View {
 
     private var silentIdleEmptyState: some View {
         let installedApps = Array(store.media.installedMusicApps.prefix(3))
-        let size: CGFloat = isNotched ? 88 : 72
+        // Use the existing system sample, so changing scenes needs no new timer.
+        let hour = Calendar.current.component(.hour, from: store.metrics.current.timestamp)
+        let isDay = (6..<18).contains(hour)
 
-        return HStack(spacing: isNotched ? 24 : 16) {
-            // A partially exposed record distinguishes the launcher from a live track.
-            ZStack(alignment: .leading) {
-                Circle()
-                    .fill(AngularGradient(
-                        colors: [.black, theme.deepAccent.opacity(0.50), .black, theme.bodyDeepColor,
-                                 theme.secondaryAccent.opacity(0.38), .black, theme.bodyMidColor, .black],
-                        center: .center
-                    ))
-                    .overlay {
-                        ForEach(0..<7, id: \.self) { i in
-                            Circle()
-                                .strokeBorder(.white.opacity(i == 0 ? 0.2 : 0.09), lineWidth: 0.6)
-                                .padding(CGFloat(i) * size * 0.037)
-                        }
-                        Circle().fill(theme.primaryButtonGradient).padding(size * 0.29)
-                    }
-                    .frame(width: size * 0.92, height: size * 0.92)
-                    .padding(.leading, size * 0.39)
-
-                ProceduralArtworkView(track: .empty, size: size, isPlaying: false, theme: theme)
-                    .shadow(color: .black.opacity(0.55), radius: 5, x: 3)
+        return VStack(alignment: .leading, spacing: isNotched ? 18 : 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(installedApps.isEmpty ? "未找到音乐播放器" : "想听点什么？")
+                    .font(.system(size: isNotched ? 21 : 18, weight: .semibold))
+                    .foregroundStyle(theme.textPrimary)
+                Text(installedApps.isEmpty ? "安装播放器后，刷新列表即可打开。" : "选择播放器，开始播放后自动同步。")
+                    .font(IslandTypography.caption)
+                    .foregroundStyle(theme.textSecondary)
             }
-            .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: isNotched ? 10 : 7) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(installedApps.isEmpty ? "未找到音乐播放器" : "选择音乐播放器")
-                        .font(IslandTypography.heroTitle)
-                        .foregroundStyle(theme.textPrimary)
-
-                    Text(installedApps.isEmpty ? "安装播放器后，刷新列表即可打开。" : "播放后，曲目信息会自动显示在这里。")
-                        .font(IslandTypography.caption)
-                        .foregroundStyle(theme.textSecondary)
-                        .lineLimit(1)
-                }
-
-                HStack(spacing: 8) {
-                    if installedApps.isEmpty {
+            HStack(spacing: 6) {
+                if installedApps.isEmpty {
+                    Button {
+                        store.media.refreshInstalledMusicApps()
+                    } label: {
+                        Label("刷新播放器列表", systemImage: "arrow.clockwise")
+                            .font(IslandTypography.caption)
+                            .foregroundStyle(theme.textPrimary)
+                            .padding(.horizontal, 12)
+                            .frame(height: 30)
+                            .islandPillSurface(theme: theme, isActive: true)
+                    }
+                    .buttonStyle(IslandPressButtonStyle())
+                } else {
+                    ForEach(installedApps) { app in
+                        let primary = app.id == installedApps.first?.id
                         Button {
-                            store.media.refreshInstalledMusicApps()
+                            store.media.openMusicApp(app)
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(theme.primaryAccent)
-                                Text("刷新播放器列表")
-                                    .font(IslandTypography.caption)
-                                    .foregroundStyle(theme.textPrimary)
+                                if primary || installedApps.count < 3 {
+                                    Image(systemName: app.symbolName)
+                                }
+                                Text(app.displayName).lineLimit(1)
                             }
-                            .padding(.horizontal, 12)
-                            .frame(height: 29)
-                            .islandPillSurface(theme: theme, isActive: true)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(primary ? theme.primaryButtonForeground : theme.textPrimary)
+                            .padding(.horizontal, installedApps.count == 3 ? 8 : 11)
+                            .frame(minWidth: 32, minHeight: 31)
+                            .background {
+                                Capsule().fill(primary ? AnyShapeStyle(theme.primaryButtonGradient) : AnyShapeStyle(theme.cardHoverFill))
+                            }
+                            .contentShape(Capsule())
                         }
                         .buttonStyle(IslandPressButtonStyle())
-                    } else {
-                        ForEach(Array(installedApps.enumerated()), id: \.element.id) { index, app in
-                            Button {
-                                store.media.openMusicApp(app)
-                            } label: {
-                                HStack(spacing: 5.5) {
-                                    Image(systemName: app.symbolName)
-                                        .font(.system(size: 10.5, weight: .semibold))
-                                        .foregroundStyle(index == 0 ? theme.primaryAccent : theme.secondaryAccent)
-                                    Text(app.displayName)
-                                        .font(IslandTypography.caption)
-                                        .foregroundStyle(theme.textPrimary)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, isNotched ? 11 : 8)
-                                .frame(height: 29)
-                                .islandPillSurface(theme: theme, isActive: index == 0)
-                            }
-                            .buttonStyle(IslandPressButtonStyle())
-                        }
+                        .accessibilityLabel("打开 " + app.displayName)
+                        .help("打开 " + app.displayName)
                     }
                 }
             }
         }
-        .padding(.horizontal, isNotched ? 6 : 2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .padding(.leading, isNotched ? 16 : 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .background {
+            CoastalScene(theme: theme, isDay: isDay)
+                .equatable()
+                .padding(.horizontal, -18)
+                .padding(.bottom, -16)
+                .padding(.top, -8)
+        }
     }
 
     // MARK: - Active Media Player Console

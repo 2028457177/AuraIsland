@@ -163,6 +163,28 @@ public struct TransientHUDItem: Identifiable, Sendable, Equatable {
         self.duration = max(0.8, duration)
     }
 
+    // The gauge owns the percentage, leaving space for a short time estimate.
+    static func power(_ event: PowerEvent, battery: BatteryStatus) -> Self {
+        switch event {
+        case .pluggedIn:
+            let minutes = battery.timeRemainingMinutes ?? 0
+            let estimate: String? = battery.isCharging && minutes > 0 ? "约 \(minutes) 分钟" : nil
+            return Self(kind: .charging, title: battery.isCharging ? "正在充电" : "已连接电源",
+                        subtitle: estimate, symbolName: "bolt.fill", accentHex: "#4ADE80",
+                        progress: battery.fraction, duration: 3)
+        case .unplugged:
+            return Self(kind: .charging, title: "已切换电池供电", symbolName: "powerplug",
+                        accentHex: "#FBBF24", progress: battery.fraction, duration: 2.6)
+        case .fullyCharged:
+            return Self(kind: .charging, title: "电量已充满", symbolName: "checkmark",
+                        accentHex: "#4ADE80", progress: 1, duration: 3.2)
+        case .lowBattery:
+            return Self(kind: .lowBattery, title: "低电量提醒", subtitle: "请及时充电",
+                        symbolName: "exclamationmark", accentHex: "#FB7185",
+                        progress: battery.fraction, duration: 4)
+        }
+    }
+
     public var accentColor: Color? {
         guard let accentHex else { return nil }
         return ArtworkPalette.color(fromHex: accentHex)
@@ -848,56 +870,7 @@ public final class IslandStateStore: ObservableObject {
 
         metrics.onPowerEvent = { [weak self] event, battery in
             guard let self else { return }
-            switch event {
-            case .pluggedIn(let pct):
-                self.showHUD(
-                    TransientHUDItem(
-                        kind: .charging,
-                        title: battery.isCharging ? "正在快充" : "已连接电源",
-                        subtitle: "\(pct)% · \(battery.statusDescription)",
-                        symbolName: "bolt.fill",
-                        accentHex: "#4ADE80",
-                        progress: battery.fraction,
-                        duration: 3.0
-                    )
-                )
-            case .unplugged(let pct):
-                self.showHUD(
-                    TransientHUDItem(
-                        kind: .charging,
-                        title: "已切换电池供电",
-                        subtitle: "当前电量 \(pct)%",
-                        symbolName: "battery.75",
-                        accentHex: "#FBBF24",
-                        progress: battery.fraction,
-                        duration: 2.6
-                    )
-                )
-            case .fullyCharged:
-                self.showHUD(
-                    TransientHUDItem(
-                        kind: .charging,
-                        title: "电量已充满",
-                        subtitle: "100% · 电源保护中",
-                        symbolName: "battery.100.bolt",
-                        accentHex: "#4ADE80",
-                        progress: 1.0,
-                        duration: 3.2
-                    )
-                )
-            case .lowBattery(let pct):
-                self.showHUD(
-                    TransientHUDItem(
-                        kind: .lowBattery,
-                        title: "低电量提醒",
-                        subtitle: "剩余 \(pct)% · 建议及时充电",
-                        symbolName: "battery.25",
-                        accentHex: "#FB7185",
-                        progress: battery.fraction,
-                        duration: 4.0
-                    )
-                )
-            }
+            self.showHUD(.power(event, battery: battery))
         }
 
         systemControl.onKeepAwakeChanged = { [weak self] enabled in
@@ -919,7 +892,6 @@ public final class IslandStateStore: ObservableObject {
                 TransientHUDItem(
                     kind: .volume,
                     title: muted ? "系统已静音" : "已恢复音量",
-                    subtitle: muted ? "音频输出已静音" : "当前音量 \(volume)%",
                     symbolName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill",
                     progress: muted ? 0 : Double(volume) / 100.0,
                     duration: 1.8

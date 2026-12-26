@@ -350,7 +350,7 @@ public final class SystemMetricsService: ObservableObject {
         }
     }
 
-    public func applySnapshotPreviewData() {
+    public func applySnapshotPreviewData(hour: Int = 21) {
         let preview = SystemMetricsSnapshot(
             cpuUsage: 0.32,
             memoryUsage: 0.61,
@@ -362,7 +362,8 @@ public final class SystemMetricsService: ObservableObject {
                 isCharging: true,
                 isPluggedIn: true,
                 timeRemainingMinutes: 36
-            )
+            ),
+            timestamp: Calendar.current.date(bySettingHour: hour, minute: 41, second: 0, of: Date()) ?? Date()
         )
         current = preview
         cpuHistory = [

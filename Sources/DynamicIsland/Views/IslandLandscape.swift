@@ -6,17 +6,6 @@ struct IslandLandscape: View, Equatable {
     let theme: IslandTheme
     let seed: Int
 
-    private var sky: [Color] {
-        switch theme {
-        case .titaniumGlass: return [Color(hex: 0x132847), Color(hex: 0x6897C7), Color(hex: 0xFFDFC0)]
-        case .braunHardware: return [Color(hex: 0x301F29), Color(hex: 0xE65324), Color(hex: 0xFFD078)]
-        case .glacierAurora: return [Color(hex: 0x092453), Color(hex: 0x078ABE), Color(hex: 0x92FFDC)]
-        case .kyotoMatcha: return [Color(hex: 0x0B393F), Color(hex: 0x419085), Color(hex: 0xFFE3A9)]
-        case .cyberCobalt: return [Color(hex: 0x1C155F), Color(hex: 0x635CEB), Color(hex: 0x87DCFF)]
-        case .midnightRose: return [Color(hex: 0x321941), Color(hex: 0xCC578A), Color(hex: 0xFFC3A0)]
-        }
-    }
-
     var body: some View {
         Canvas { context, size in
             let detailed = size.width >= 36
@@ -24,7 +13,7 @@ struct IslandLandscape: View, Equatable {
             let bounds = CGRect(x: 0, y: 0, width: 100, height: 100)
             let horizon = CGPoint(x: 0, y: 66)
             let moon = CGPoint(x: 53 + CGFloat(seed % 17) - 8, y: 34 + CGFloat(seed % 7))
-            let colors = sky
+            let colors = theme.landscapeColors
             context.fill(Path(bounds), with: .linearGradient(
                 Gradient(colors: colors), startPoint: .zero, endPoint: horizon
             ))
@@ -112,5 +101,18 @@ struct IslandLandscape: View, Equatable {
                   tint: theme.bodyMidColor, depth: 1)
         }
         .accessibilityHidden(true)
+    }
+}
+
+extension IslandTheme {
+    var landscapeColors: [Color] {
+        switch self {
+        case .titaniumGlass: return [Color(hex: 0x132847), Color(hex: 0x6897C7), Color(hex: 0xFFDFC0)]
+        case .braunHardware: return [Color(hex: 0x301F29), Color(hex: 0xE65324), Color(hex: 0xFFD078)]
+        case .glacierAurora: return [Color(hex: 0x092453), Color(hex: 0x078ABE), Color(hex: 0x92FFDC)]
+        case .kyotoMatcha: return [Color(hex: 0x0B393F), Color(hex: 0x419085), Color(hex: 0xFFE3A9)]
+        case .cyberCobalt: return [Color(hex: 0x1C155F), Color(hex: 0x635CEB), Color(hex: 0x87DCFF)]
+        case .midnightRose: return [Color(hex: 0x321941), Color(hex: 0xCC578A), Color(hex: 0xFFC3A0)]
+        }
     }
 }

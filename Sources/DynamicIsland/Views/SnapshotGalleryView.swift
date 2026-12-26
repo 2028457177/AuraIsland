@@ -136,7 +136,7 @@ public struct SnapshotGalleryView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(IslandColors.textPrimary.opacity(0.86))
 
-                Text("12月25日  21:41")
+                Text("12月25日  " + String(format: "%02d:41", Calendar.current.component(.hour, from: store.metrics.current.timestamp)))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(IslandColors.textPrimary.opacity(0.90))
                     .monospacedDigit()

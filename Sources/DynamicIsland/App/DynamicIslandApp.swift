@@ -349,6 +349,74 @@ enum SnapshotExporter {
                 IslandStateStore.makeSnapshotStore(
                     mode: .expanded, theme: .glacierAurora, notchMetrics: .nonNotched, isThemePickerOpen: true
                 )
+            },
+            SnapshotSpec(filename: "12_glacier_peek.png") {
+                IslandStateStore.makeSnapshotStore(mode: .peek, theme: .glacierAurora)
+            },
+            SnapshotSpec(filename: "13_kyoto_peek.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .peek, theme: .kyotoMatcha, preloadSampleShelf: true, preloadSampleTodos: true,
+                    hasActiveMedia: false
+                )
+            },
+            SnapshotSpec(filename: "14_external_playing.png") {
+                IslandStateStore.makeSnapshotStore(mode: .collapsed, theme: .midnightRose, notchMetrics: .nonNotched)
+            },
+            SnapshotSpec(filename: "15_charging.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .collapsed, hud: .power(
+                        .pluggedIn(percentage: 88),
+                        battery: BatteryStatus(hasBattery: true, percentage: 88, isCharging: true,
+                                               isPluggedIn: true, timeRemainingMinutes: 36)
+                    ), hasActiveMedia: false
+                )
+            },
+            SnapshotSpec(filename: "16_low_battery.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .collapsed, hud: .power(
+                        .lowBattery(percentage: 12),
+                        battery: BatteryStatus(hasBattery: true, percentage: 12, isCharging: false,
+                                               isPluggedIn: false, timeRemainingMinutes: nil)
+                    ), hasActiveMedia: false
+                )
+            },
+            SnapshotSpec(filename: "17_rose_idle.png") {
+                IslandStateStore.makeSnapshotStore(mode: .expanded, theme: .midnightRose, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "18_braun_idle.png") {
+                IslandStateStore.makeSnapshotStore(
+                    mode: .expanded, theme: .braunHardware, notchMetrics: .nonNotched,
+                    hasActiveMedia: false, isThemePickerOpen: true
+                )
+            },
+            SnapshotSpec(filename: "19_kyoto_idle.png") {
+                IslandStateStore.makeSnapshotStore(mode: .expanded, theme: .kyotoMatcha, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "20_glacier_idle.png") {
+                IslandStateStore.makeSnapshotStore(mode: .expanded, theme: .glacierAurora, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "21_cobalt_idle.png") {
+                IslandStateStore.makeSnapshotStore(mode: .expanded, theme: .cyberCobalt, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "22_shelf_peek.png") {
+                IslandStateStore.makeSnapshotStore(mode: .peek, theme: .cyberCobalt, preloadSampleShelf: true, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "23_todo_empty.png") {
+                IslandStateStore.makeSnapshotStore(mode: .expanded, tab: .todo, theme: .kyotoMatcha, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "24_shelf_empty.png") {
+                IslandStateStore.makeSnapshotStore(mode: .expanded, tab: .shelf, theme: .cyberCobalt, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "25_shelf_collapsed.png") {
+                IslandStateStore.makeSnapshotStore(mode: .collapsed, theme: .cyberCobalt, preloadSampleShelf: true, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "26_idle_peek.png") {
+                IslandStateStore.makeSnapshotStore(mode: .peek, theme: .titaniumGlass, hasActiveMedia: false)
+            },
+            SnapshotSpec(filename: "27_glacier_day.png") {
+                let store = IslandStateStore.makeSnapshotStore(mode: .expanded, theme: .glacierAurora, hasActiveMedia: false)
+                store.metrics.applySnapshotPreviewData(hour: 10)
+                return store
             }
         ]
 

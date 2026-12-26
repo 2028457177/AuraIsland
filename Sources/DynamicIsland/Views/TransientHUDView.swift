@@ -122,7 +122,7 @@ public struct TransientHUDView: View {
     /// Pure horizontal notch-height split-wing notification (`508 × 33.5 pt` on MBA M5):
     /// - Left wing: glowing icon badge + crisp title
     /// - Center (`205pt`): pure `#000000` physical camera void
-    /// - Right wing: concise detail / filename / progress ring + luminous status dot
+    /// - Right wing: concise detail / filename / level + luminous status dot
     /// Zero vertical overhang below the menu bar!
     private var horizontalNotchHUD: some View {
         let ear = dimensions.topEarRadius
@@ -161,7 +161,7 @@ public struct TransientHUDView: View {
             Color.clear
                 .frame(width: safeCameraW, height: dimensions.height)
 
-            // Right Wing: Concise Subtitle / Filename + Progress Ring or Glowing Dot
+            // Right Wing: Concise Subtitle / Filename + Level or Glowing Dot
             HStack(spacing: 6) {
                 if let subtitle = item.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
@@ -171,7 +171,7 @@ public struct TransientHUDView: View {
                         .truncationMode(.middle)
                 }
 
-                compactHorizontalAccessory
+                trailingAccessory
             }
             .padding(.leading, 4)
             .padding(.trailing, 10)
@@ -186,73 +186,36 @@ public struct TransientHUDView: View {
     }
 
     @ViewBuilder
-    private var compactHorizontalAccessory: some View {
-        if let progress = item.progress {
-            ZStack {
-                Circle()
-                    .stroke(theme.controlTrackFill, lineWidth: 2.0)
-                    .frame(width: 19, height: 19)
-
-                Circle()
-                    .trim(from: 0, to: max(0.05, progress))
-                    .stroke(
-                        LinearGradient(
-                            colors: [accent, theme.secondaryAccent],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: 19, height: 19)
-
-                Text("\(Int((progress * 100).rounded()))")
-                    .font(.system(size: 7.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(theme.textPrimary)
+    private var trailingAccessory: some View {
+        if item.kind == .todoCompleted {
+            Image(systemName: "checkmark")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(accent)
+        } else if let progress = item.progress {
+            HStack(spacing: 6) {
+                Text("\(Int((progress * 100).rounded()))%")
+                    .font(.system(size: 11.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(accent)
                     .islandTabularNumbers()
+                if item.kind == .charging || item.kind == .lowBattery {
+                    BatteryGauge(fraction: progress, accent: accent, charging: false)
+                } else {
+                    Capsule()
+                        .fill(theme.controlTrackFill)
+                        .frame(width: 65, height: 4)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(theme.horizontalAccentGradient)
+                                .frame(width: 65 * progress)
+                        }
+                }
             }
+            .fixedSize()
         } else {
             Circle()
                 .fill(accent)
-                .frame(width: 5.5, height: 5.5)
-                .shadow(color: accent.opacity(0.80), radius: 3.5, x: 0, y: 0)
-        }
-    }
-
-    @ViewBuilder
-    private var trailingAccessory: some View {
-        if let progress = item.progress {
-            ZStack {
-                Circle()
-                    .stroke(theme.controlTrackFill, lineWidth: 2.5)
-                    .frame(width: 26, height: 26)
-
-                Circle()
-                    .trim(from: 0, to: max(0.05, progress))
-                    .stroke(
-                        LinearGradient(
-                            colors: [accent, theme.secondaryAccent],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
-                    )
-                    .rotationEffect(.degrees(-90))
-                    .frame(width: 26, height: 26)
-
-                Text("\(Int((progress * 100).rounded()))")
-                    .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                    .foregroundStyle(theme.textPrimary)
-                    .islandTabularNumbers()
-            }
-        } else {
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 6, height: 6)
-                    .shadow(color: accent.opacity(0.75), radius: 4, x: 0, y: 0)
-            }
-            .padding(.horizontal, 6)
+                .frame(width: 5, height: 5)
+                .shadow(color: accent.opacity(0.60), radius: 3)
         }
     }
 }

@@ -381,9 +381,12 @@ public struct ExpandedIslandView: View {
                     }
                 } else if battery.hasBattery {
                     HStack(spacing: 4) {
-                        Image(systemName: battery.isCharging ? "bolt.fill" : "battery.75")
-                            .font(.system(size: 9.5, weight: .semibold))
-                            .foregroundStyle(battery.isCharging ? IslandColors.statusSuccess : theme.secondaryAccent)
+                        BatteryGauge(
+                            fraction: battery.fraction,
+                            accent: battery.isCharging ? IslandColors.statusSuccess
+                                : (battery.percentage <= 20 ? IslandColors.statusCritical : theme.secondaryAccent),
+                            charging: battery.isCharging
+                        )
                         Text("\(battery.percentage)%")
                             .font(.system(size: 10, weight: .semibold, design: .monospaced))
                             .foregroundStyle(theme.textSecondary)
@@ -407,7 +410,7 @@ public struct ExpandedIslandView: View {
             .animation(IslandPhysics.hudPopSpring, value: activeHUD?.id)
         }
         .buttonStyle(IslandPressButtonStyle())
-        .help(activeHUD != nil ? "点击关闭提示" : (keepAwake ? "点击关闭保持亮屏" : "查看系统监控与快捷控制"))
+        .help(activeHUD != nil ? "点击关闭提示" : (keepAwake ? "点击关闭保持亮屏" : battery.statusDescription + " · 查看系统监控"))
     }
 
     // MARK: - Classic Non-Notch Layout (`520 × 228 pt`)

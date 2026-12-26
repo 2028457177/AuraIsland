@@ -318,21 +318,15 @@ public struct ShelfTabView: View {
             presentStashPicker()
         } label: {
             VStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(theme.primaryAccent.opacity(isDropActive ? 0.26 : 0.13))
-                        .frame(width: 42, height: 42)
-                    Image(systemName: isDropActive ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill")
-                        .font(.system(size: 16.5, weight: .semibold))
-                        .foregroundStyle(isDropActive ? theme.textPrimary : theme.primaryAccent)
-                }
+                EmptyStateIllustration(subject: .files, theme: theme,
+                                       highlighted: isDropActive || uiState.emptyHovered)
 
                 VStack(spacing: 3) {
-                    Text(isDropActive ? "松手存入暂存" : "直接将文件拖到这里暂存")
+                    Text(isDropActive ? "松手即可暂存" : "拖入文件或点此选取")
                         .font(IslandTypography.sectionTitle)
                         .foregroundStyle(theme.textPrimary)
 
-                    Text("支持一次拖入多个文件 · 或点击选取")
+                    Text("支持批量暂存和拖出")
                         .font(IslandTypography.micro)
                         .foregroundStyle(theme.textSecondary)
                 }
@@ -351,6 +345,7 @@ public struct ShelfTabView: View {
             .contentShape(shape)
         }
         .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.015))
+        .onHover { uiState.emptyHovered = $0 }
     }
 
     private func shelfRow(item: ShelfFileItem, rowHeight: CGFloat) -> some View {
@@ -712,6 +707,7 @@ private enum ShelfActionKind {
 
 @MainActor
 private final class ShelfTabUIState: ObservableObject {
+    @Published var emptyHovered = false
     @Published var isAirDropHovered: Bool = false
     @Published var isAirDropTargeted: Bool = false
     @Published var isShelfDropTargeted: Bool = false

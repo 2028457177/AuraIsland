@@ -98,7 +98,7 @@ public struct SystemTabView: View {
                     .frame(width: ringSize, height: ringSize)
 
                 Circle()
-                    .trim(from: 0, to: max(0.05, battery.fraction))
+                    .trim(from: 0, to: battery.fraction)
                     .stroke(
                         LinearGradient(
                             colors: [batteryRingColor, batteryRingColor.opacity(0.68)],

@@ -1,11 +1,7 @@
 import SwiftUI
 
-/// Hardware-notch-fused resting state in flagship Midnight Rose.
-/// - Matches the exact physical notch height (`33.5pt` on MBA M5) and leaves a strict `cameraSafeWidth`
-///   (`205pt`) pure-black center void for the hardware camera.
-/// - When silent/idle: stays invisibly fused behind the physical notch.
-/// - When active: displays album cover / focus ring / shelf icon in the left wing, and rose-quartz
-///   5-bar harmonic waveform / live rose countdown / shelf badge in the right wing.
+/// On a notched display the camera gap stays empty. External displays
+/// can use that space for a track title or an activity label.
 public struct CollapsedIslandView: View {
     @ObservedObject public var store: IslandStateStore
     public let dimensions: IslandDimensions
@@ -55,7 +51,17 @@ public struct CollapsedIslandView: View {
     private var nonNotchedBody: some View {
         HStack(spacing: 0) {
             leadingWing
-            Spacer(minLength: 0)
+            if store.hasCollapsedActivity {
+                Text(isMediaPlaying ? store.media.currentTrack.title : "暂存台")
+                    .font(IslandTypography.caption)
+                    .foregroundStyle(theme.textPrimary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+            } else {
+                Spacer(minLength: 0)
+            }
             trailingWing
         }
         .padding(dimensions.contentPadding)
@@ -75,8 +81,10 @@ public struct CollapsedIslandView: View {
             )
         } else if !store.shelf.isEmpty {
             Image(systemName: "tray.full.fill")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(theme.secondaryAccent)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(theme.accentGradient)
+                .frame(width: 25, height: 21)
+                .background(theme.surfaceTint, in: RoundedRectangle(cornerRadius: 7))
         } else if store.systemControl.isKeepAwakeEnabled {
             Image(systemName: "cup.and.saucer.fill")
                 .font(.system(size: 11.5, weight: .semibold))
@@ -103,10 +111,14 @@ public struct CollapsedIslandView: View {
             )
             .frame(width: 24, height: 15)
         } else if !store.shelf.isEmpty {
-            Text("\(store.shelf.count)项")
-                .font(IslandTypography.monoMicro)
-                .foregroundStyle(theme.secondaryAccent)
+            Text(store.shelf.count > 99 ? "99+" : String(store.shelf.count))
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(theme.primaryButtonForeground)
                 .islandTabularNumbers()
+                .padding(.horizontal, 5)
+                .frame(minWidth: 20, minHeight: 20)
+                .background(theme.primaryButtonGradient, in: Capsule())
+                .accessibilityLabel("已暂存 \(store.shelf.count) 项")
         } else if store.systemControl.isKeepAwakeEnabled {
             Text("常亮")
                 .font(.system(size: 9.5, weight: .semibold))
