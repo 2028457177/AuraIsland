@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// High-fidelity MacBook Air M5 (`Mac17,4`) Midnight Rose studio desktop + 34pt menu bar
+/// High-fidelity MacBook Air M5 (`Mac17,4`) studio desktop + 34pt menu bar
 /// + 1:1 physical hardware camera notch (`185 × 33.5 pt`) canvas used by `--snapshot-dir`
 /// offscreen Retina rendering to verify zero camera occlusion across every 1.0 state.
 public struct SnapshotGalleryView: View {
@@ -148,7 +148,7 @@ public struct SnapshotGalleryView: View {
             Color.black.opacity(0.30)
                 .overlay(alignment: .bottom) {
                     Rectangle()
-                        .fill(IslandColors.champagneBlush.opacity(0.08))
+                        .fill(Color.white.opacity(0.08))
                         .frame(height: 0.5)
                 }
         )

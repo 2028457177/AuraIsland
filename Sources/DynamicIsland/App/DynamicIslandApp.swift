@@ -43,6 +43,10 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     private var store: IslandStateStore?
     private var windowController: IslandWindowController?
     private var statusItem: NSStatusItem?
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
+    private var isScreenAsleep: Bool = false
+    private var isScreenLocked: Bool = false
 
     private let menu = NSMenu()
     private var toggleExpandItem = NSMenuItem()
@@ -62,13 +66,87 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
         self.windowController = controller
 
         setupStatusBarItem()
+        installDisplayLifecycleObservers()
         store.startServices()
         controller.show()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        removeDisplayLifecycleObservers()
         store?.stopServices()
         windowController?.teardown()
+    }
+
+    // MARK: - Display Sleep & Screen Lock Lifecycle
+
+    private func installDisplayLifecycleObservers() {
+        removeDisplayLifecycleObservers()
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let sleepNames: [NSNotification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.willSleepNotification
+        ]
+        let wakeNames: [NSNotification.Name] = [
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.didWakeNotification
+        ]
+        for name in sleepNames {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.isScreenAsleep = true
+                    self?.syncDisplayActiveState()
+                }
+            })
+        }
+        for name in wakeNames {
+            workspaceObservers.append(wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.isScreenAsleep = false
+                    self?.syncDisplayActiveState()
+                }
+            })
+        }
+
+        let distCenter = DistributedNotificationCenter.default()
+        distributedObservers.append(distCenter.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsLocked"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isScreenLocked = true
+                self?.syncDisplayActiveState()
+            }
+        })
+        distributedObservers.append(distCenter.addObserver(
+            forName: NSNotification.Name("com.apple.screenIsUnlocked"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.isScreenLocked = false
+                self?.syncDisplayActiveState()
+            }
+        })
+    }
+
+    private func removeDisplayLifecycleObservers() {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for observer in workspaceObservers {
+            wsCenter.removeObserver(observer)
+        }
+        workspaceObservers.removeAll()
+
+        let distCenter = DistributedNotificationCenter.default()
+        for observer in distributedObservers {
+            distCenter.removeObserver(observer)
+        }
+        distributedObservers.removeAll()
+    }
+
+    private func syncDisplayActiveState() {
+        let active = !isScreenAsleep && !isScreenLocked
+        store?.setDisplayActive(active)
     }
 
     // MARK: - Status Bar Setup
@@ -233,7 +311,7 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     }
 }
 
-// MARK: - Offscreen Retina Snapshot Exporter (`--snapshot-dir`, Midnight Rose 1.0)
+// MARK: - Offscreen Retina Snapshot Exporter (`--snapshot-dir`, AuraIsland 1.0)
 
 @MainActor
 enum SnapshotExporter {

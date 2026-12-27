@@ -29,7 +29,16 @@ public struct VisualizerStyle: Sendable, Equatable {
         self.glowRadius = max(0, glowRadius)
     }
 
-    /// Ultra-compact 5-bar waveform for the collapsed notch pill.
+    /// Seven rounded bars span 33 pt in the 54.5 pt notch wing.
+    public static let notch = VisualizerStyle(
+        barCount: 7,
+        minHeightRatio: 0.12,
+        barSpacing: 2,
+        barWidth: 3,
+        glowRadius: 0
+    )
+
+    /// Smaller waveform next to the peek label.
     public static let compact = VisualizerStyle(
         barCount: 5,
         minHeightRatio: 0.20,
@@ -49,17 +58,6 @@ public struct VisualizerStyle: Sendable, Equatable {
         barWidth: 1.9,
         symmetry: 0.42,
         glowRadius: 2.0
-    )
-
-    /// Wide 12-bar atmospheric equalizer.
-    public static let ambient = VisualizerStyle(
-        barCount: 12,
-        minHeightRatio: 0.14,
-        maxHeightRatio: 1.0,
-        barSpacing: 3.5,
-        barWidth: 3.0,
-        symmetry: 0.45,
-        glowRadius: 5.0
     )
 }
 
@@ -120,6 +118,7 @@ public enum AudioVisualizerMath {
 
 public struct AudioVisualizerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    public let player: String
     public let isPlaying: Bool
     public let colors: [Color]
     public let style: VisualizerStyle
@@ -132,6 +131,7 @@ public struct AudioVisualizerView: View {
     public init(
         isPlaying: Bool,
         colors: [Color],
+        player: String,
         style: VisualizerStyle = .compact,
         bpm: Double = 108,
         seed: Int = 17,
@@ -139,6 +139,7 @@ public struct AudioVisualizerView: View {
         staticPhase: TimeInterval? = nil,
         usesSegmentedBars: Bool = false
     ) {
+        self.player = player
         self.isPlaying = isPlaying
         self.colors = colors.isEmpty ? IslandTheme.defaultTheme.swatchColors : colors
         self.style = style
@@ -156,7 +157,7 @@ public struct AudioVisualizerView: View {
             // Zero-idle-burn: never spin a TimelineView when paused/silent.
             barsBody(at: 0)
         } else {
-            PlaybackSpectrum(style: style, colors: colors, bpm: bpm, seed: seed, segmented: usesSegmentedBars)
+            PlaybackSpectrum(style: style, colors: colors, player: player, segmented: usesSegmentedBars)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

@@ -210,11 +210,16 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>AuraIsland 在本机分析播放器的音频以显示实时波形，不录制或上传音频。</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>AuraIsland 需要控制并同步 Apple Music、Spotify 等音乐播放器的曲目信息与播放状态。</string>
 </dict>
 </plist>
 PLIST
+
+# Seal the audio permission description into the local app bundle.
+codesign --force --sign - "$APP_BUNDLE"
 
 echo "▸ Done! AuraIsland v${VERSION} bundle created at: ${APP_BUNDLE}"
 echo "  Run with: open \"${APP_BUNDLE}\""

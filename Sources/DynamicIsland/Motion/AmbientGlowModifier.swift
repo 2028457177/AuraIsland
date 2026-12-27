@@ -12,7 +12,7 @@ extension EnvironmentValues {
     }
 }
 
-// MARK: - Rotating Aurora Rim Border
+// MARK: - Aurora Rim Border
 
 public struct IslandAuroraBorderOverlay<S: Shape>: View {
     public let shape: S
@@ -43,22 +43,13 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
     }
 
     public var body: some View {
-        if let staticAngleDegrees {
-            strokeLayer(angleDegrees: staticAngleDegrees)
-        } else if !isActive || opacity <= 0.001 {
-            // Zero-idle-burn: render static angle with no TimelineView schedule when inactive or hidden.
-            strokeLayer(angleDegrees: 28)
-        } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                if let start = highlightStart {
-                    let t = min(1, max(0, context.date.timeIntervalSince(start) / IslandHighlight.duration))
-                    strokeLayer(angleDegrees: 28 + speed * sin(.pi * t))
-                } else {
-                    strokeLayer(angleDegrees: (context.date.timeIntervalSinceReferenceDate * speed)
-                        .truncatingRemainder(dividingBy: 360))
-                }
-            }
-        }
+        // A conic stroke forces Core Graphics to shade the entire bounding
+        // rectangle while it resizes. Composite a fixed gradient through the
+        // thin outline and pulse just its opacity during a highlight.
+        let pulse = isActive && staticAngleDegrees == nil && highlightStart != nil
+        strokeLayer(angleDegrees: staticAngleDegrees ?? 28)
+            .opacity(pulse ? 1 : 0.85)
+            .animation(.easeOut(duration: 6 / max(1, speed)), value: pulse)
     }
 
     @ViewBuilder
@@ -75,25 +66,16 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
         ]
 
         shape
-            .strokeBorderIfPossible(lineWidth: lineWidth) {
-                AngularGradient(
+            .stroke(
+                LinearGradient(
                     colors: rimStops,
-                    center: .center,
-                    angle: .degrees(angleDegrees)
-                )
-            }
+                    startPoint: .bottomLeading,
+                    endPoint: UnitPoint(x: 1, y: angleDegrees / 90)
+                ),
+                style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+            )
             .opacity(opacity)
             .allowsHitTesting(false)
-    }
-}
-
-private extension Shape {
-    @ViewBuilder
-    func strokeBorderIfPossible<S: ShapeStyle>(lineWidth: CGFloat, style: () -> S) -> some View {
-        self.stroke(
-            style(),
-            style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-        )
     }
 }
 
@@ -126,14 +108,10 @@ public struct SpecularShimmerModifier: ViewModifier {
             if let staticProgress {
                 shimmerLayer(progress: staticProgress)
             } else if isActive && opacity > 0.001 {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                    if let start = highlightStart {
-                        shimmerLayer(progress: min(1, max(0, context.date.timeIntervalSince(start) / duration)))
-                    } else {
-                        let t = context.date.timeIntervalSinceReferenceDate
-                        shimmerLayer(progress: t.truncatingRemainder(dividingBy: duration) / duration)
-                    }
+                ShimmerSweep(duration: duration, repeats: highlightStart == nil) { progress in
+                    shimmerLayer(progress: progress)
                 }
+                .id(highlightStart)
             }
         }
     }
@@ -168,6 +146,25 @@ public struct SpecularShimmerModifier: ViewModifier {
     }
 }
 
+// Animate the transform once per highlight. The gradient needs no frame timer.
+private struct ShimmerSweep<Layer: View>: View {
+    let duration: TimeInterval
+    let repeats: Bool
+    let layer: (Double) -> Layer
+    private final class Sweep: ObservableObject { @Published var progress = 0.0 }
+    @StateObject private var sweep = Sweep()
+
+    var body: some View {
+        layer(sweep.progress)
+            .onAppear {
+                let motion = Animation.linear(duration: duration)
+                withAnimation(repeats ? motion.repeatForever(autoreverses: false) : motion) {
+                    sweep.progress = 1
+                }
+            }
+    }
+}
+
 // MARK: - Ambient Halo Glow
 
 public struct AmbientHaloModifier: ViewModifier {
@@ -191,39 +188,24 @@ public struct AmbientHaloModifier: ViewModifier {
     public func body(content: Content) -> some View {
         let primary = colors.first ?? IslandTheme.defaultTheme.primaryAccent
         let secondary = colors.count > 1 ? colors[1] : IslandTheme.defaultTheme.secondaryAccent
-        let normalizedVisibility = min(1.0, max(0.0, opacity / 0.22))
-
-        content
-            .background {
-                ZStack {
-                    Capsule(style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [primary.opacity(opacity), secondary.opacity(opacity * 0.85)],
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            )
-                        )
-                        .blur(radius: radius)
-                        .offset(y: yOffset)
-                        .scaleEffect(x: 0.92, y: 0.78)
-
-                    Capsule(style: .continuous)
-                        .fill(Color.black.opacity(0.50 * normalizedVisibility))
-                        .blur(radius: radius * 0.75)
-                        .offset(y: yOffset + 4)
-                        .scaleEffect(x: 0.96, y: 0.88)
-                }
-                .opacity(opacity > 0.001 ? 1.0 : 0.0)
-                .allowsHitTesting(false)
-            }
+        // The shell already casts a black contact shadow. Use one soft
+        // tinted falloff instead of two overlapping offscreen Gaussian blurs.
+        content.background {
+            EllipticalGradient(
+                colors: [primary.opacity(opacity), secondary.opacity(opacity * 0.7), .clear],
+                center: .center, startRadiusFraction: 0.26, endRadiusFraction: 0.5
+            )
+            .padding(-radius)
+            .offset(y: yOffset)
+            .allowsHitTesting(false)
+        }
     }
 }
 
 // MARK: - View Extension API
 
 public extension View {
-    /// Applies a smoothly rotating aurora rim glow over a specific Shape (such as `NotchIslandShape`).
+    /// Applies a softly pulsing aurora rim glow over a specific Shape (such as `NotchIslandShape`).
     func islandAuroraBorder<S: Shape>(
         shape: S,
         colors: [Color],
@@ -265,7 +247,7 @@ public extension View {
         )
     }
 
-    /// Adds a refined, restrained multi-layered ambient OLED halo behind the island.
+    /// Adds a refined, restrained ambient halo behind the island.
     func islandAmbientHalo(
         colors: [Color],
         radius: CGFloat = 24,
@@ -278,86 +260,6 @@ public extension View {
                 radius: radius,
                 opacity: opacity,
                 yOffset: yOffset
-            )
-        )
-    }
-}
-
-// MARK: - Jelly Morph & Content Blur Transitions
-
-private struct IslandMorphTransitionModifier: ViewModifier {
-    let scaleX: CGFloat
-    let scaleY: CGFloat
-    let offsetY: CGFloat
-    let blurRadius: CGFloat
-    let opacity: Double
-
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(x: scaleX, y: scaleY, anchor: .top)
-            .offset(y: offsetY)
-            .blur(radius: blurRadius)
-            .opacity(opacity)
-    }
-}
-
-public extension AnyTransition {
-    /// Signature Dynamic Island jelly-elastic morph transition anchored at the notch top.
-    static var islandMorph: AnyTransition {
-        .modifier(
-            active: IslandMorphTransitionModifier(
-                scaleX: 0.90,
-                scaleY: 0.84,
-                offsetY: -6,
-                blurRadius: 7,
-                opacity: 0.0
-            ),
-            identity: IslandMorphTransitionModifier(
-                scaleX: 1.0,
-                scaleY: 1.0,
-                offsetY: 0,
-                blurRadius: 0,
-                opacity: 1.0
-            )
-        )
-    }
-
-    /// Clean Apple-style blur + subtle scale crossfade for internal tab/mode content swaps.
-    static var islandContentBlur: AnyTransition {
-        .modifier(
-            active: IslandMorphTransitionModifier(
-                scaleX: 0.95,
-                scaleY: 0.95,
-                offsetY: -2,
-                blurRadius: 5,
-                opacity: 0.0
-            ),
-            identity: IslandMorphTransitionModifier(
-                scaleX: 1.0,
-                scaleY: 1.0,
-                offsetY: 0,
-                blurRadius: 0,
-                opacity: 1.0
-            )
-        )
-    }
-
-    /// Bouncy drop-in transition for transient HUD notifications.
-    static var islandHUDPop: AnyTransition {
-        .modifier(
-            active: IslandMorphTransitionModifier(
-                scaleX: 0.86,
-                scaleY: 0.78,
-                offsetY: -10,
-                blurRadius: 6,
-                opacity: 0.0
-            ),
-            identity: IslandMorphTransitionModifier(
-                scaleX: 1.0,
-                scaleY: 1.0,
-                offsetY: 0,
-                blurRadius: 0,
-                opacity: 1.0
             )
         )
     }

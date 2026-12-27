@@ -179,6 +179,7 @@ public final class AuraIslandPanel: NSPanel {
         level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 5)
         collectionBehavior = [
             .canJoinAllSpaces,
+            .canJoinAllApplications,
             .fullScreenAuxiliary,
             .stationary,
             .ignoresCycle
@@ -273,14 +274,20 @@ public final class IslandWindowController {
     private var localMouseMoveMonitor: Any?
     private var dragWakeMonitor: Any?
     private var screenObserver: NSObjectProtocol?
+    private var overlay: IslandOverlaySpace?
     private var spaceObserver: NSObjectProtocol?
-    private var collapsedIdleCleanupTask: Task<Void, Never>?
     private var lastTrackedHoverInside: Bool = false
     private var isLocalDragActive: Bool = false
+    private var didObserveGlobalDrag: Bool = false
 
-    // Baseline & cached drag pasteboard changeCounts:
-    // macOS never clears `NSPasteboard(name: .drag)` after a file drop; comparing against
-    // `baselineDragChangeCount` guarantees normal window drags / text selections NEVER falsely wake the file tray.
+    // Cached screen-space geometry updated on panel resize / interactive size change
+    // to avoid repeated AppKit ObjC bounds/frame queries on every 120Hz global mouse move.
+    private var cachedPanelFrame: NSRect = .zero
+    private var cachedStrictVisibleRect: NSRect = .zero
+    private var cachedActiveHitRect: NSRect = .zero
+
+    // Only mouse-up consumes the drag pasteboard. Leaving the wake zone hides
+    // the targets, but re-entering with the button held uses the same changeCount.
     private var baselineDragChangeCount: Int = NSPasteboard(name: .drag).changeCount
     private var lastDragPasteboardChangeCount: Int?
     private var lastDragContainsFiles: Bool = false
@@ -297,9 +304,7 @@ public final class IslandWindowController {
         )
         self.canvasSize = resolvedCanvas
 
-        let size = store.mode == .collapsed && store.transientHUD == nil && !store.isDraggingFile
-            ? Self.restingCanvas(notch: store.notchMetrics, limit: resolvedCanvas) : resolvedCanvas
-        let initialRect = NSRect(origin: .zero, size: size)
+        let initialRect = NSRect(origin: .zero, size: resolvedCanvas)
         self.panel = AuraIslandPanel(contentRect: initialRect)
         self.hostingView = IslandHitTestHostingView(rootView: AnyView(rootView()))
         self.hostingView.sizingOptions = []
@@ -329,8 +334,6 @@ public final class IslandWindowController {
                 select: store.selectTab
             )
         }
-        self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
-
         positionPanelOnActiveScreen()
         bindStoreGeometry()
         installEventMonitors()
@@ -340,7 +343,6 @@ public final class IslandWindowController {
     }
 
     deinit {
-        collapsedIdleCleanupTask?.cancel()
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
         }
@@ -372,12 +374,14 @@ public final class IslandWindowController {
     public func show() {
         positionPanelOnActiveScreen()
         panel.orderFrontRegardless()
+        if overlay == nil { overlay = IslandOverlaySpace(panel: panel) }
         updateMousePassthrough()
     }
 
     public func hide() {
         panel.ignoresMouseEvents = true
         panel.orderOut(nil)
+        overlay = nil
     }
 
     public func reposition() {
@@ -387,13 +391,12 @@ public final class IslandWindowController {
 
     public func updateInteractiveSize(_ size: CGSize) {
         hostingView.interactiveSize = size
+        syncCachedGeometry()
         updateMousePassthrough()
     }
 
     public func teardown() {
         panel.ignoresMouseEvents = true
-        collapsedIdleCleanupTask?.cancel()
-        collapsedIdleCleanupTask = nil
         hotKeyRegistrar?.unregister()
         hotKeyRegistrar = nil
 
@@ -429,27 +432,42 @@ public final class IslandWindowController {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
             spaceObserver = nil
         }
-        panel.orderOut(nil)
+        hide()
     }
 
     // MARK: - WindowServer Click-Through Management
 
+    private func syncCachedGeometry() {
+        let frame = panel.frame
+        cachedPanelFrame = frame
+
+        let strictLocal = hostingView.strictVisibleRect
+        cachedStrictVisibleRect = NSRect(
+            x: frame.origin.x + strictLocal.origin.x,
+            y: frame.origin.y + strictLocal.origin.y,
+            width: strictLocal.width,
+            height: strictLocal.height
+        )
+
+        let activeLocal = hostingView.activeHitRect
+        cachedActiveHitRect = NSRect(
+            x: frame.origin.x + activeLocal.origin.x,
+            y: frame.origin.y + activeLocal.origin.y,
+            width: activeLocal.width,
+            height: activeLocal.height
+        )
+    }
+
     /// Strictly visible obsidian island bounds in screen coordinates (no hysteresis padding).
     private func strictVisibleIslandRect() -> NSRect {
-        let localRect = hostingView.strictVisibleRect
-        return NSRect(
-            x: panel.frame.origin.x + localRect.origin.x,
-            y: panel.frame.origin.y + localRect.origin.y,
-            width: localRect.width,
-            height: localRect.height
-        )
+        cachedStrictVisibleRect
     }
 
     /// Toggles `panel.ignoresMouseEvents` instantaneously at the WindowServer level:
     /// `false` ONLY when the pointer is strictly inside the visible island silhouette or dragging a file,
     /// `true` immediately the instant the pointer leaves by 1px (never waiting for collapse debounce).
     private func updateMousePassthrough(for mouseLocation: NSPoint = NSEvent.mouseLocation) {
-        let visibleRect = strictVisibleIslandRect()
+        let visibleRect = cachedStrictVisibleRect
         let captureRect = NSRect(
             x: visibleRect.origin.x,
             y: visibleRect.origin.y,
@@ -475,46 +493,27 @@ public final class IslandWindowController {
         hostingView.minimumNotchSize = CGSize(width: measured.width, height: measured.height)
         hostingView.interactiveSize = computeInteractiveSize()
 
-        let resting = store.mode == .collapsed && store.transientHUD == nil && !store.isDraggingFile
-        setCanvas(resting: resting, notch: measured, on: screen)
-    }
-
-    // Fit either collapsed layout plus the maximum elastic drag displacement.
-    // Even widths keep the same center pixel as the full animation canvas.
-    private static func restingCanvas(notch: HardwareNotchMetrics, limit: CGSize) -> CGSize {
-        let active = IslandLayout.dimensions(for: .collapsedActive, notch: notch)
-        return CGSize(width: min(limit.width, ceil(active.width / 2) * 2 + 72),
-                      height: min(limit.height, ceil(active.height) + 32))
-    }
-
-    private func setCanvas(resting: Bool, notch: HardwareNotchMetrics, on screen: NSScreen? = nil) {
-        let size = resting ? Self.restingCanvas(notch: notch, limit: canvasSize) : canvasSize
-        let anchor = screen?.frame ?? panel.frame
-        let frame = NSRect(x: round(anchor.midX - size.width / 2), y: anchor.maxY - size.height,
-                           width: size.width, height: size.height)
+        // Keep the transparent hosting panel permanently at `canvasSize` so expanding
+        // after resting never triggers a mid-animation AppKit `setFrame` backing-store flash.
+        let frame = NSRect(
+            x: round(screen.frame.midX - canvasSize.width / 2),
+            y: screen.frame.maxY - canvasSize.height,
+            width: canvasSize.width,
+            height: canvasSize.height
+        )
         if frame != panel.frame {
             panel.setFrame(frame, display: false, animate: false)
         }
+        syncCachedGeometry()
     }
 
     private func preferredScreen() -> NSScreen? {
-        if let main = NSScreen.main {
-            return main
-        }
-        if let notched = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) {
-            return notched
-        }
-        return NSScreen.screens.first
+        let screens = NSScreen.screens
+        return screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? screens.first
     }
 
     private func activeIslandScreenRect() -> NSRect {
-        let localRect = hostingView.activeHitRect
-        return NSRect(
-            x: panel.frame.origin.x + localRect.origin.x,
-            y: panel.frame.origin.y + localRect.origin.y,
-            width: localRect.width,
-            height: localRect.height
-        )
+        cachedActiveHitRect
     }
 
     // MARK: - Global HotKey (⌥ + Space)
@@ -570,22 +569,8 @@ public final class IslandWindowController {
             .combineLatest(store.$transientHUD, store.$isDraggingFile, store.$notchMetrics)
             .sink { [weak self] mode, hud, isDragging, metrics in
                 guard let self else { return }
-                if !isDragging {
-                    self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
-                    self.lastDragPasteboardChangeCount = nil
-                    self.lastDragContainsFiles = false
-                }
                 // Synchronously lock interactiveSize to target mode dimensions using emitted willSet values
                 // so mid-animation hover tracking never drops out or lags behind by one transition.
-                if (mode != .collapsed || hud != nil || isDragging), self.panel.frame.size != self.canvasSize {
-                    // Published values arrive in willSet. Resizing there forces a
-                    // synchronous AppKit layout of the *previous* SwiftUI mode.
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.store.mode != .collapsed || self.store.transientHUD != nil || self.store.isDraggingFile else { return }
-                        self.setCanvas(resting: false, notch: self.store.notchMetrics)
-                        self.updateMousePassthrough()
-                    }
-                }
                 let nextMinSize = CGSize(width: metrics.width, height: metrics.height)
                 if self.hostingView.minimumNotchSize != nextMinSize {
                     self.hostingView.minimumNotchSize = nextMinSize
@@ -599,8 +584,8 @@ public final class IslandWindowController {
                 if self.hostingView.interactiveSize != nextInteractiveSize {
                     self.hostingView.interactiveSize = nextInteractiveSize
                 }
+                self.syncCachedGeometry()
                 self.updateMousePassthrough()
-                self.scheduleCollapsedIdleCleanupIfNeeded(mode: mode, hud: hud, isDragging: isDragging)
             }
             .store(in: &cancellables)
 
@@ -613,6 +598,7 @@ public final class IslandWindowController {
                 let nextInteractiveSize = self.computeInteractiveSize(hasActivity: hasActivity)
                 guard self.hostingView.interactiveSize != nextInteractiveSize else { return }
                 self.hostingView.interactiveSize = nextInteractiveSize
+                self.syncCachedGeometry()
                 self.updateMousePassthrough()
             }
             .store(in: &cancellables)
@@ -672,13 +658,7 @@ public final class IslandWindowController {
             matching: [.leftMouseUp]
         ) { [weak self] event in
             Self.runOnMainActor {
-                guard let self else { return }
-                self.isLocalDragActive = false
-                self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
-                self.lastDragPasteboardChangeCount = nil
-                self.lastDragContainsFiles = false
-                self.store.notifyMouseReleased()
-                self.updateMousePassthrough()
+                self?.finishDrag()
             }
             return event
         }
@@ -705,33 +685,12 @@ public final class IslandWindowController {
         ) { [weak self] event in
             let isUp = event.type == .leftMouseUp
             Self.runOnMainActor {
-                self?.handleGlobalDragEvent(isMouseUp: isUp)
+                if isUp {
+                    self?.finishDrag()
+                } else {
+                    self?.handleGlobalDragEvent()
+                }
             }
-        }
-    }
-
-    private func scheduleCollapsedIdleCleanupIfNeeded(
-        mode: IslandMode,
-        hud: TransientHUDItem?,
-        isDragging: Bool
-    ) {
-        collapsedIdleCleanupTask?.cancel()
-        collapsedIdleCleanupTask = nil
-
-        guard mode == .collapsed, hud == nil, !isDragging else { return }
-
-        // Keep the full canvas through the collapse spring and layer teardown.
-        guard panel.frame.size != Self.restingCanvas(notch: store.notchMetrics, limit: canvasSize) else { return }
-        collapsedIdleCleanupTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 500_000_000)
-            guard !Task.isCancelled, let self else { return }
-            self.collapsedIdleCleanupTask = nil
-            guard self.store.mode == .collapsed,
-                  self.store.transientHUD == nil,
-                  !self.store.isDraggingFile
-            else { return }
-            self.setCanvas(resting: true, notch: self.store.notchMetrics)
-            self.updateMousePassthrough()
         }
     }
 
@@ -746,7 +705,7 @@ public final class IslandWindowController {
             !store.isDraggingFile &&
             !isLocalDragActive &&
             !store.isEditingTodo &&
-            mouse.y < panel.frame.maxY - 64 {
+            mouse.y < cachedPanelFrame.maxY - 64 {
             return
         }
 
@@ -762,8 +721,8 @@ public final class IslandWindowController {
             let notchW = max(store.notchMetrics.width, 185)
             let notchH = max(store.notchMetrics.height, 33.5)
             baseRect = NSRect(
-                x: panel.frame.midX - notchW * 0.5,
-                y: panel.frame.maxY - notchH,
+                x: cachedPanelFrame.midX - notchW * 0.5,
+                y: cachedPanelFrame.maxY - notchH,
                 width: notchW,
                 height: notchH
             )
@@ -797,7 +756,7 @@ public final class IslandWindowController {
             panel.ignoresMouseEvents &&
             !store.isDraggingFile &&
             !isLocalDragActive &&
-            clickPoint.y < panel.frame.maxY - 64 {
+            clickPoint.y < cachedPanelFrame.maxY - 64 {
             return
         }
 
@@ -817,26 +776,42 @@ public final class IslandWindowController {
         }
     }
 
-    private func handleGlobalDragEvent(isMouseUp: Bool) {
-        if isMouseUp {
-            if isLocalDragActive {
-                isLocalDragActive = false
-                store.notifyMouseReleased()
-            }
+    private func finishDrag() {
+        let hadLocalDrag = isLocalDragActive
+        let hadGlobalDrag = didObserveGlobalDrag
+        let wasDraggingFile = store.isDraggingFile
+
+        if hadLocalDrag {
+            isLocalDragActive = false
+            store.notifyMouseReleased()
+        }
+        guard hadLocalDrag || hadGlobalDrag || wasDraggingFile else { return }
+
+        if hadGlobalDrag || wasDraggingFile {
+            didObserveGlobalDrag = false
             baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
             lastDragPasteboardChangeCount = nil
             lastDragContainsFiles = false
-            if store.isDraggingFile {
+            if wasDraggingFile {
                 store.handleFileDragChanged(false)
             }
-            updateMousePassthrough()
-            return
         }
+        updateMousePassthrough()
+    }
 
+    private func handleGlobalDragEvent() {
+        didObserveGlobalDrag = true
         let mouse = NSEvent.mouseLocation
-        // Fast-path coordinate guard BEFORE touching NSPasteboard: zero IPC when dragging anywhere below the top 160pt strip!
-        let topStripThresholdY = panel.frame.maxY - 160
-        guard mouse.y >= topStripThresholdY else {
+        // Reject both horizontal and vertical misses before any pasteboard IPC.
+        let wakeWidth = max(510, store.notchMetrics.cameraSafeWidth + 305)
+        let wakeHeight = max(148, store.notchMetrics.height + 114)
+        let wakeZone = NSRect(
+            x: cachedPanelFrame.midX - wakeWidth * 0.5,
+            y: cachedPanelFrame.maxY - wakeHeight,
+            width: wakeWidth,
+            height: wakeHeight + 4
+        )
+        guard wakeZone.contains(mouse) else {
             if store.isDraggingFile {
                 store.handleFileDragChanged(false)
                 updateMousePassthrough(for: mouse)
@@ -877,20 +852,8 @@ public final class IslandWindowController {
             return
         }
 
-        let wakeWidth = max(510, store.notchMetrics.cameraSafeWidth + 305)
-        let wakeHeight = max(148, store.notchMetrics.height + 114)
-        let wakeZone = NSRect(
-            x: panel.frame.midX - wakeWidth * 0.5,
-            y: panel.frame.maxY - wakeHeight,
-            width: wakeWidth,
-            height: wakeHeight + 4
-        )
-        let insideWakeZone = wakeZone.contains(mouse)
-        if insideWakeZone && !store.isDraggingFile {
+        if !store.isDraggingFile {
             store.handleFileDragChanged(true)
-            updateMousePassthrough(for: mouse)
-        } else if !insideWakeZone && store.isDraggingFile {
-            store.handleFileDragChanged(false)
             updateMousePassthrough(for: mouse)
         }
     }
@@ -913,9 +876,12 @@ public final class IslandWindowController {
             queue: .main
         ) { [weak self] _ in
             Self.runOnMainActor { [weak self] in
-                self?.positionPanelOnActiveScreen()
-                self?.panel.orderFrontRegardless()
-                self?.updateMousePassthrough()
+                guard let self, self.panel.isVisible else { return }
+                if self.overlay == nil {
+                    self.positionPanelOnActiveScreen()
+                    self.panel.orderFrontRegardless()
+                }
+                self.updateMousePassthrough()
             }
         }
     }

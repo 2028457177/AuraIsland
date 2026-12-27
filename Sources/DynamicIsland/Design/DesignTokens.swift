@@ -16,40 +16,11 @@ public extension Color {
 
 /// Foundational Hardware-Fused Pure Black & Semantic Tokens shared across all AuraIsland themes.
 public enum IslandColors {
-    // Hardware bezel fusion
     /// Pure `#000000` black matching the physical MacBook display bezel and hardware camera notch 1:1.
     public static let hardwareBlack = Color(hex: 0x000000)
-    /// Pure `#000000` fill for collapsed states so the software wings fuse invisibly into the hardware notch.
-    public static let collapsedHardwareFill = Color(hex: 0x000000)
 
-    // Neutral fallback surfaces (legacy compatibility; prefer `theme.*` in views)
-    public static let obsidianBase = Color(hex: 0x000000)
-    public static let obsidianMid = Color(hex: 0x090A0D)
-    public static let obsidianDeep = Color(hex: 0x111318)
-    public static let obsidianElevated = Color(hex: 0xFFFFFF, opacity: 0.055)
-    public static let obsidianElevatedHover = Color(hex: 0xFFFFFF, opacity: 0.10)
-    public static let obsidianPressed = Color(hex: 0xFFFFFF, opacity: 0.15)
-    public static let obsidianControlTrack = Color(hex: 0xFFFFFF, opacity: 0.11)
-
-    public static var obsidianBodyGradient: LinearGradient {
-        IslandTheme.defaultTheme.bodyGradient
-    }
-
-    // Legacy named accents (used only by fallback helpers)
-    public static let roseQuartz = Color(hex: 0xF472B6)
-    public static let sakuraVelvet = Color(hex: 0xF9A8D4)
-    public static let champagneBlush = Color(hex: 0xFCE7F3)
-    public static let deepBerryGlow = Color(hex: 0x9D174D)
-
-    // Neutral hairlines
-    public static let hairlineSubtle = Color(hex: 0xFFFFFF, opacity: 0.075)
-    public static let hairlineMedium = Color(hex: 0xFFFFFF, opacity: 0.13)
-    public static let hairlineBright = Color(hex: 0xFFFFFF, opacity: 0.24)
-
-    // Neutral typography hierarchy
+    /// Neutral primary text used in snapshot chrome.
     public static let textPrimary = Color(hex: 0xF8FAFC)
-    public static let textSecondary = Color(hex: 0x94A3B8)
-    public static let textTertiary = Color(hex: 0x64748B)
 
     // Harmonized dark-mode semantic colors
     public static let statusSuccess = Color(hex: 0x34D399)
@@ -79,9 +50,6 @@ public enum IslandTheme: String, CaseIterable, Identifiable, Codable, Hashable, 
 
     /// Default flagship theme on first launch.
     public static let defaultTheme: IslandTheme = .titaniumGlass
-
-    /// Backwards-compatible convenience alias.
-    public static let current: IslandTheme = .defaultTheme
 
     public var id: String { rawValue }
 
@@ -692,18 +660,6 @@ public enum IslandControlTokens {
     public static let quickControlBarHeight: CGFloat = 35
     public static let volumeTrackHeight: CGFloat = 4.5
     public static let volumeThumbDiameter: CGFloat = 12.5
-    public static let volumeMutedTrack = Color(hex: 0xFFFFFF, opacity: 0.10)
-
-    public static func volumeFillGradient(for theme: IslandTheme) -> LinearGradient {
-        theme.horizontalAccentGradient
-    }
-
-    public static var volumeFillGradient: LinearGradient {
-        IslandTheme.defaultTheme.horizontalAccentGradient
-    }
-
-    public static let actionCapsuleFill = Color(hex: 0xFFFFFF, opacity: 0.055)
-    public static let actionCapsuleHoverFill = Color(hex: 0xFFFFFF, opacity: 0.105)
 
     // Expanded top-right wing live status pill
     public static let statusPillHeight: CGFloat = 24
@@ -727,44 +683,6 @@ public protocol NotchMetricsProviding: Sendable {
 }
 
 extension HardwareNotchMetrics: NotchMetricsProviding {}
-
-public struct NotchLayoutContext: NotchMetricsProviding, Equatable, Hashable, Sendable {
-    public let width: CGFloat
-    public let height: CGFloat
-    public let menuBarHeight: CGFloat
-    public let hasNotch: Bool
-    public let cameraSafeWidth: CGFloat
-
-    public init(
-        width: CGFloat,
-        height: CGFloat,
-        menuBarHeight: CGFloat,
-        hasNotch: Bool,
-        cameraSafeWidth: CGFloat? = nil
-    ) {
-        self.width = max(0, width)
-        self.height = max(0, height)
-        self.menuBarHeight = max(0, menuBarHeight)
-        self.hasNotch = hasNotch
-        self.cameraSafeWidth = cameraSafeWidth ?? (hasNotch ? max(0, width) + 20 : 0)
-    }
-
-    public static let macBookAirM5 = NotchLayoutContext(
-        width: 185.0,
-        height: 33.5,
-        menuBarHeight: 34.0,
-        hasNotch: true,
-        cameraSafeWidth: 205.0
-    )
-
-    public static let noNotch = NotchLayoutContext(
-        width: 0,
-        height: 0,
-        menuBarHeight: 24.0,
-        hasNotch: false,
-        cameraSafeWidth: 0
-    )
-}
 
 public enum IslandPresentationStyle: String, Sendable, Equatable, CaseIterable {
     case collapsedIdle
@@ -1113,14 +1031,6 @@ public enum IslandShadow {
     public static let contactColor = Color.black.opacity(0.50)
     public static let contactRadius: CGFloat = 10
     public static let contactY: CGFloat = 4
-
-    public static let ambientColor = Color.black.opacity(0.38)
-    public static let ambientRadius: CGFloat = 28
-    public static let ambientY: CGFloat = 12
-
-    public static let haloOpacityRest: Double = 0.14
-    public static let haloOpacityActive: Double = 0.22
-    public static let haloRadius: CGFloat = 26
 }
 
 // MARK: - Typography Helpers
@@ -1348,34 +1258,21 @@ public extension View {
             .overlay(shape.strokeBorder(border, lineWidth: IslandStroke.hairlineWidth))
             .clipShape(shape)
     }
+}
 
-    /// Dual-layer obsidian physical elevation shadow + restrained theme-tuned ambient glow.
-    func islandElevationShadow(
-        theme: IslandTheme = .defaultTheme,
-        isExpanded: Bool = false,
-        glowIntensity: Double = 1.0
-    ) -> some View {
-        let haloAlpha = (isExpanded ? IslandShadow.haloOpacityActive : IslandShadow.haloOpacityRest)
-            * glowIntensity
-            * theme.haloOpacityScale
-        return self
-            .shadow(
-                color: theme.glowColor.opacity(haloAlpha),
-                radius: isExpanded ? IslandShadow.haloRadius : 14,
-                x: 0,
-                y: isExpanded ? 10 : 4
-            )
-            .shadow(
-                color: IslandShadow.contactColor.opacity(isExpanded ? 1.0 : 0.55 * glowIntensity),
-                radius: isExpanded ? IslandShadow.contactRadius : 6,
-                x: 0,
-                y: isExpanded ? IslandShadow.contactY : 2
-            )
-            .shadow(
-                color: IslandShadow.ambientColor.opacity(isExpanded ? 1.0 : 0.45 * glowIntensity),
-                radius: isExpanded ? IslandShadow.ambientRadius : 12,
-                x: 0,
-                y: isExpanded ? IslandShadow.ambientY : 4
-            )
+/// Shared 16-tick radial dial ring used by Braun Hardware gauges in Todo and System tabs.
+struct PrecisionDialTicks: View {
+    let ringDiameter: CGFloat
+    let color: Color
+
+    var body: some View {
+        ForEach(0..<16, id: \.self) { tick in
+            let isMajor = tick % 4 == 0
+            Rectangle()
+                .fill(color.opacity(isMajor ? 0.65 : 0.36))
+                .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
+                .offset(y: -(ringDiameter * 0.5 + 6.5))
+                .rotationEffect(.degrees(Double(tick) * 22.5))
+        }
     }
 }

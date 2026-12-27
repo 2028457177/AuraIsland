@@ -2,19 +2,16 @@ import AppKit
 import SwiftUI
 import QuartzCore
 
-/// The waveform is procedural, not sampled audio. Send one loop to Core
-/// Animation instead of rebuilding a SwiftUI layout on every display tick.
 struct PlaybackSpectrum: NSViewRepresentable {
     let style: VisualizerStyle
     let colors: [Color]
-    let bpm: Double
-    let seed: Int
+    let player: String
     let segmented: Bool
 
     func makeNSView(context: Context) -> SpectrumView { SpectrumView() }
 
     func updateNSView(_ view: SpectrumView, context: Context) {
-        view.configure(style: style, colors: colors, bpm: bpm, seed: seed, segmented: segmented)
+        view.configure(style: style, colors: colors, player: player, segmented: segmented)
     }
 
     static func dismantleNSView(_ view: SpectrumView, coordinator: ()) {
@@ -26,19 +23,28 @@ final class SpectrumView: NSView {
     private struct Configuration: Equatable {
         let style: VisualizerStyle
         let colors: [Color]
-        let bpm: Double
-        let seed: Int
         let segmented: Bool
     }
 
     private var configuration: Configuration?
     private var renderedSize: CGSize = .zero
     private var bars: [CAGradientLayer] = []
+    private var tapers: [CGFloat] = []
+    private let easing = CAMediaTimingFunction(name: .easeOut)
+    private var subscription: UUID?
+    private var player: String?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func configure(style: VisualizerStyle, colors: [Color], bpm: Double, seed: Int, segmented: Bool) {
-        let next = Configuration(style: style, colors: colors, bpm: bpm, seed: seed, segmented: segmented)
+    func configure(style: VisualizerStyle, colors: [Color], player: String, segmented: Bool) {
+        if self.player != player {
+            stop()
+            self.player = player
+            subscription = AudioSpectrumEngine.shared.subscribe(player: player) { [weak self] in
+                self?.render($0)
+            }
+        }
+        let next = Configuration(style: style, colors: colors, segmented: segmented)
         guard next != configuration else { return }
         configuration = next
         renderedSize = .zero
@@ -47,10 +53,15 @@ final class SpectrumView: NSView {
     }
 
     func stop() {
-        for bar in bars {
-            bar.removeAllAnimations()
-            bar.removeFromSuperlayer()
-        }
+        if let subscription { AudioSpectrumEngine.shared.unsubscribe(subscription) }
+        subscription = nil
+        player = nil
+        configuration = nil
+        clearBars()
+    }
+
+    private func clearBars() {
+        for bar in bars { bar.removeFromSuperlayer() }
         bars.removeAll(keepingCapacity: true)
     }
 
@@ -61,44 +72,117 @@ final class SpectrumView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        stop()
+        clearBars()
         let style = config.style
         let n = style.barCount
         let width = style.barWidth ?? 3
         let step = width + style.barSpacing
         let colors = config.colors.map { NSColor($0).cgColor }
-        let duration = 6.0
-        let samples = 120
-        let frames = (0..<samples).map {
-            AudioVisualizerMath.barLevels(at: Double($0) * duration / Double(samples),
-                style: style, isPlaying: true, bpm: config.bpm, seed: config.seed)
+        let cornerRadius = config.segmented ? 1 : width / 2
+        let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
+        let hasShadow = style.glowRadius > 0
+        let initialHeight = max(width, bounds.height * style.minHeightRatio)
+        let initialBounds = CGRect(x: 0, y: 0, width: width, height: initialHeight)
+        let initialShadowPath = hasShadow
+            ? CGPath(roundedRect: initialBounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+            : nil
+        let nonAnimatedActions: [String: CAAction] = [
+            "shadowPath": NSNull(),
+            "position": NSNull(),
+            "contentsScale": NSNull()
+        ]
+        tapers = (0..<n).map { i in
+            let offset = 2 * CGFloat(i) / CGFloat(n - 1) - 1
+            return 1 - 0.52 * style.symmetry * offset * offset
         }
         for i in 0..<n {
             let bar = CAGradientLayer()
+            bar.contentsScale = scale
+            bar.actions = nonAnimatedActions
             bar.colors = colors
             bar.startPoint = CGPoint(x: 0.5, y: 0)
             bar.endPoint = CGPoint(x: 0.5, y: 1)
-            bar.cornerRadius = config.segmented ? 1 : width / 2
-            bar.shadowColor = colors.first
-            bar.shadowOpacity = config.segmented ? 0.18 : 0.32
-            bar.shadowOffset = .zero
-            bar.shadowRadius = style.glowRadius
-            bar.position = CGPoint(x: bounds.midX + (CGFloat(i) - CGFloat(n - 1) / 2) * step, y: bounds.midY)
-            var heights = frames.map { max(2.5, bounds.height * $0[i]) }
-            // Blend the tail back into the first sample to avoid a jump at the seam.
-            for j in 1...4 {
-                let mix = CGFloat(j) / 5
-                heights[samples - j] = heights[samples - j] * mix + heights[0] * (1 - mix)
+            bar.cornerRadius = cornerRadius
+            if hasShadow {
+                bar.shadowColor = colors.first
+                bar.shadowOpacity = config.segmented ? 0.18 : 0.32
+                bar.shadowOffset = .zero
+                bar.shadowRadius = style.glowRadius
+                bar.shadowPath = initialShadowPath
             }
-            heights.append(heights[0])
-            bar.bounds.size = CGSize(width: width, height: heights[0])
+            bar.position = CGPoint(x: bounds.midX + (CGFloat(i) - CGFloat(n - 1) / 2) * step, y: bounds.midY)
+            bar.bounds = initialBounds
             layer.addSublayer(bar)
-            let motion = CAKeyframeAnimation(keyPath: "bounds.size.height")
-            motion.values = heights
-            motion.duration = duration
-            motion.repeatCount = .infinity
-            bar.add(motion, forKey: "beat")
             bars.append(bar)
+        }
+    }
+
+    /// Keep neighboring bands distinct with a gentle taper toward the edges.
+    /// Only changed heights reach Core Animation. Silence has no animation loop.
+    private func render(_ levels: [CGFloat]) {
+        guard let config = configuration, !bars.isEmpty else { return }
+        let style = config.style
+        let heightScale = renderedSize.height
+        let barWidth = style.barWidth ?? 3
+        let cornerRadius = config.segmented ? 1 : barWidth / 2
+        let hasShadow = style.glowRadius > 0
+
+        var rising: [(CAGradientLayer, CGRect)] = []
+        var falling: [(CAGradientLayer, CGRect)] = []
+        rising.reserveCapacity(bars.count)
+        falling.reserveCapacity(bars.count)
+
+        for (i, bar) in bars.enumerated() {
+            let level: CGFloat
+            if levels.count == bars.count {
+                level = levels[i]
+            } else {
+                let start = i * levels.count / bars.count
+                let end = (i + 1) * levels.count / bars.count
+                var peak: CGFloat = 0, sum: CGFloat = 0
+                for j in start..<end {
+                    peak = max(peak, levels[j])
+                    sum += levels[j]
+                }
+                level = peak * 0.65 + (sum / CGFloat(max(1, end - start))) * 0.35
+            }
+            let strength = level * tapers[i]
+            let ratio = style.minHeightRatio + strength * (style.maxHeightRatio - style.minHeightRatio)
+            let height = max(barWidth, (heightScale * ratio * 2).rounded() / 2)
+            let oldHeight = bar.bounds.height
+            guard oldHeight != height else { continue }
+            let nextBounds = CGRect(x: 0, y: 0, width: barWidth, height: height)
+            if height > oldHeight {
+                rising.append((bar, nextBounds))
+            } else {
+                falling.append((bar, nextBounds))
+            }
+        }
+
+        if !rising.isEmpty {
+            CATransaction.begin()
+            CATransaction.setAnimationTimingFunction(easing)
+            CATransaction.setAnimationDuration(0.030)
+            for (bar, nextBounds) in rising {
+                bar.bounds = nextBounds
+                if hasShadow {
+                    bar.shadowPath = CGPath(roundedRect: nextBounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+                }
+            }
+            CATransaction.commit()
+        }
+
+        if !falling.isEmpty {
+            CATransaction.begin()
+            CATransaction.setAnimationTimingFunction(easing)
+            CATransaction.setAnimationDuration(0.085)
+            for (bar, nextBounds) in falling {
+                bar.bounds = nextBounds
+                if hasShadow {
+                    bar.shadowPath = CGPath(roundedRect: nextBounds, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+                }
+            }
+            CATransaction.commit()
         }
     }
 }

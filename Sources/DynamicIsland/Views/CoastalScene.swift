@@ -288,14 +288,20 @@ struct DynamicCoastalOverlay: View {
                 }
             }
 
-            // Water shimmer ripples
+            // One gradient over the thin strips replaces 96 separate fills.
+            var ripples = Path()
             for i in 0..<96 {
                 let y = CGFloat(i) * 0.67
                 let x = sun.x + sin(y * 3.1 + 0.48 * sin(y * 0.22 - time * 2.1)) * (8 + y * 0.27)
                 let w = 2 + (cos(y * 4 + time * 1.45) + 1) * 10
                 let ripple = CGRect(x: x - w / 2, y: horizon + y, width: w, height: 0.5)
-                context.fill(Path(ripple), with: .color(light.opacity((1 - y / 65) * 0.75)))
+                ripples.addRect(ripple)
             }
+            context.fill(ripples, with: .linearGradient(
+                Gradient(colors: [light.opacity(0.75), light.opacity(0)]),
+                startPoint: CGPoint(x: 0, y: horizon + 0.25),
+                endPoint: CGPoint(x: 0, y: horizon + 65.25)
+            ))
 
             // Tap water rings
             if pulse > 0 {

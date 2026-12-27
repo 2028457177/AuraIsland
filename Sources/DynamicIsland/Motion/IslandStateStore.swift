@@ -287,7 +287,6 @@ public final class IslandStateStore: ObservableObject {
 
     private var cancellables: Set<AnyCancellable> = []
     private var areServicesRunning: Bool = false
-    private var currentMetricsInterval: TimeInterval?
     private var lastForwardedBattery: ForwardedBatterySummary
     private var lastForwardedSystemControl: ForwardedSystemControlSummary
     private var hoverEnterTask: Task<Void, Never>?
@@ -437,19 +436,26 @@ public final class IslandStateStore: ObservableObject {
     public func startServices() {
         guard !isSnapshotMode else { return }
         areServicesRunning = true
-        currentMetricsInterval = nil
         media.startMonitoring()
-        updateMetricsSamplingCadence()
+        metrics.setVisibility(isExpanded: mode == .expanded, isSystemTab: activeTab == .system)
+        metrics.startMonitoring()
         systemControl.startMonitoring()
         refreshLaunchAtLoginStatus()
     }
 
     public func stopServices() {
         areServicesRunning = false
-        currentMetricsInterval = nil
         media.stopMonitoring()
         metrics.stopMonitoring()
         systemControl.cleanup()
+    }
+
+    /// Suspends background audio taps, media polling, and telemetry while the display is asleep or locked.
+    public func setDisplayActive(_ active: Bool) {
+        guard !isSnapshotMode else { return }
+        AudioSpectrumEngine.shared.setPaused(!active)
+        media.setDisplayActive(active)
+        metrics.setDisplayActive(active)
     }
 
     // Only the music scrubber and Peek transport display elapsed time.
@@ -461,17 +467,7 @@ public final class IslandStateStore: ObservableObject {
 
     private func updateMetricsSamplingCadence() {
         guard !isSnapshotMode, areServicesRunning else { return }
-        let targetInterval: TimeInterval
-        if mode == .expanded && activeTab == .system {
-            targetInterval = 1.5
-        } else if mode == .expanded {
-            targetInterval = 6.0
-        } else {
-            targetInterval = 15.0
-        }
-        guard currentMetricsInterval != targetInterval else { return }
-        currentMetricsInterval = targetInterval
-        metrics.startMonitoring(interval: targetInterval)
+        metrics.setVisibility(isExpanded: mode == .expanded, isSystemTab: activeTab == .system)
     }
 
     // MARK: - Navigation & Mode Actions
@@ -750,7 +746,7 @@ public final class IslandStateStore: ObservableObject {
                 guard !Task.isCancelled, let self else { return }
                 guard !self.isHovering && !self.isPinned && !self.isDraggingFile && !self.isEditingTodo else { return }
                 if self.mode != .collapsed {
-                    withAnimation(IslandPhysics.collapseSpring) {
+                    withAnimation(IslandPhysics.collapseAnimation) {
                         self.mode = .collapsed
                     }
                 }

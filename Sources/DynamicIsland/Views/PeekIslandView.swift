@@ -47,6 +47,7 @@ public struct PeekIslandView: View {
                 if hasActiveMedia {
                     AudioVisualizerView(
                         isPlaying: media.isPlaying, colors: theme.accentColors,
+                        player: track.source.bundleIdentifier,
                         style: .compact, bpm: track.bpmHint, seed: track.palette.seed,
                         isPausedTimeline: store.isSnapshotMode || store.mode != .peek,
                         staticPhase: store.isSnapshotMode ? 2.85 : nil,
@@ -122,6 +123,7 @@ public struct PeekIslandView: View {
                 track: track, size: notched ? 44 : 36, cornerRadius: IslandRadius.small,
                 isPlaying: media.isPlaying, theme: theme
             )
+            .equatable()
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
                     .font(notched ? IslandTypography.heroTitle : IslandTypography.sectionTitle)

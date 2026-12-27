@@ -6,7 +6,6 @@ public struct TodoTabView: View {
     @ObservedObject public var store: IslandStateStore
 
     @StateObject private var uiState = TodoTabUIState()
-    @FocusState private var isInputFocused: Bool
 
     public init(store: IslandStateStore) {
         self.store = store
@@ -17,8 +16,7 @@ public struct TodoTabView: View {
     private var isNotched: Bool { store.notchMetrics.hasNotch }
 
     private var displayedItems: [TodoItem] {
-        let sorted = todo.sortedItems
-        return uiState.showPendingOnly ? sorted.filter { !$0.isCompleted } : sorted
+        uiState.showPendingOnly ? todo.pendingItems : todo.sortedItems
     }
 
     public var body: some View {
@@ -27,17 +25,8 @@ public struct TodoTabView: View {
             taskListColumn
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: isInputFocused) { _, focused in
-            store.setEditingTodo(focused)
-        }
-        .onChange(of: store.isEditingTodo) { _, editing in
-            if !editing && isInputFocused {
-                isInputFocused = false
-            }
-        }
         .onDisappear {
-            if isInputFocused || store.isEditingTodo {
-                isInputFocused = false
+            if store.isEditingTodo {
                 store.setEditingTodo(false)
             }
         }
@@ -55,14 +44,7 @@ public struct TodoTabView: View {
 
             ZStack {
                 if theme.usesPrecisionDialDetails {
-                    ForEach(0..<16, id: \.self) { tick in
-                        let isMajor = tick % 4 == 0
-                        Rectangle()
-                            .fill(theme.textSecondary.opacity(isMajor ? 0.65 : 0.36))
-                            .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
-                            .offset(y: -(ringSize * 0.5 + 6.5))
-                            .rotationEffect(.degrees(Double(tick) * 22.5))
-                    }
+                    PrecisionDialTicks(ringDiameter: ringSize, color: theme.textSecondary)
                 }
 
                 Circle()
@@ -203,99 +185,17 @@ public struct TodoTabView: View {
     }
 
     private var quickAddBar: some View {
-        let canSubmit = !uiState.draftTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let barShape = SquircleCardShape(cornerRadius: 11 * theme.cardRadiusScale)
-        let isEditing = store.isEditingTodo && !store.isSnapshotMode
-
-        return HStack(spacing: 7) {
-            Image(systemName: "plus.circle.fill")
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(isEditing || canSubmit ? theme.primaryAccent : theme.textSecondary)
-
-            if isEditing {
-                TextField("添加待办，按回车保存", text: $uiState.draftTitle)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(theme.textPrimary)
-                    .focused($isInputFocused)
-                    .onAppear {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-                            isInputFocused = true
-                        }
-                    }
-                    .onSubmit {
-                        submitDraft()
-                    }
-                    .onExitCommand {
-                        isInputFocused = false
-                        store.setEditingTodo(false)
-                    }
-            } else {
-                Text(uiState.draftTitle.isEmpty ? "添加待办，按回车保存" : uiState.draftTitle)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(uiState.draftTitle.isEmpty ? theme.textTertiary : theme.textPrimary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard !store.isSnapshotMode else { return }
-                        store.setEditingTodo(true)
-                    }
-            }
-
-            Button {
-                withAnimation(IslandPhysics.microSpring) {
-                    uiState.draftIsHighPriority.toggle()
+        TodoQuickAddBar(
+            theme: theme,
+            isEditing: store.isEditingTodo && !store.isSnapshotMode,
+            isSnapshotMode: store.isSnapshotMode,
+            onSetEditing: { store.setEditingTodo($0) },
+            onSubmit: { title, priority in
+                withAnimation(IslandPhysics.tabSwitchSpring) {
+                    _ = todo.addItem(title: title, priority: priority)
                 }
-            } label: {
-                Image(systemName: uiState.draftIsHighPriority ? "flag.fill" : "flag")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(uiState.draftIsHighPriority ? theme.primaryAccent : theme.textTertiary)
-                    .frame(width: 22, height: 22)
-                    .background(
-                        Circle()
-                            .fill(uiState.draftIsHighPriority ? theme.surfaceTint : Color.clear)
-                    )
             }
-            .buttonStyle(IslandPressButtonStyle())
-            .help(uiState.draftIsHighPriority ? "已标为重要待办" : "标为重要待办")
-
-            Button {
-                submitDraft()
-            } label: {
-                Text("添加")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(canSubmit ? theme.primaryButtonForeground : theme.textTertiary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 22)
-                    .background(
-                        CapsulePillShape()
-                            .fill(
-                                canSubmit
-                                    ? AnyShapeStyle(theme.primaryButtonGradient)
-                                    : AnyShapeStyle(theme.cardFill)
-                            )
-                    )
-            }
-            .buttonStyle(IslandPressButtonStyle())
-            .disabled(!canSubmit)
-        }
-        .padding(.horizontal, 10)
-        .frame(height: 33)
-        .background(
-            barShape.fill(isEditing ? theme.surfaceTint : theme.cardFill)
         )
-        .overlay(
-            barShape.strokeBorder(
-                isEditing ? theme.pillBorder : theme.hairlineSubtle,
-                lineWidth: isEditing ? 0.9 : 0.65
-            )
-        )
-        .contentShape(barShape)
-        .onTapGesture {
-            guard !store.isSnapshotMode, !isEditing else { return }
-            store.setEditingTodo(true)
-        }
     }
 
     private func todoRow(item: TodoItem, height: CGFloat) -> some View {
@@ -347,24 +247,151 @@ public struct TodoTabView: View {
         .onHover { uiState.emptyHovered = $0 }
         .help("添加待办")
     }
+}
 
-    private func submitDraft() {
-        let priority: TodoPriority = uiState.draftIsHighPriority ? .high : .normal
-        withAnimation(IslandPhysics.tabSwitchSpring) {
-            if todo.addItem(title: uiState.draftTitle, priority: priority) != nil {
-                uiState.draftTitle = ""
-                uiState.draftIsHighPriority = false
+/// Isolated quick-add input bar so typing never re-renders the progress ring or task list.
+private struct TodoQuickAddBar: View {
+    let theme: IslandTheme
+    let isEditing: Bool
+    let isSnapshotMode: Bool
+    let onSetEditing: (Bool) -> Void
+    let onSubmit: (String, TodoPriority) -> Void
+
+    @StateObject private var draftState = TodoDraftState()
+    @FocusState private var isInputFocused: Bool
+
+    var body: some View {
+        let canSubmit = !draftState.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let barShape = SquircleCardShape(cornerRadius: 11 * theme.cardRadiusScale)
+
+        HStack(spacing: 7) {
+            Image(systemName: "plus.circle.fill")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(isEditing || canSubmit ? theme.primaryAccent : theme.textSecondary)
+
+            if isEditing {
+                TextField("添加待办，按回车保存", text: $draftState.title)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(theme.textPrimary)
+                    .focused($isInputFocused)
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                            isInputFocused = true
+                        }
+                    }
+                    .onSubmit {
+                        submitDraft()
+                    }
+                    .onExitCommand {
+                        isInputFocused = false
+                        onSetEditing(false)
+                    }
+            } else {
+                Text(draftState.title.isEmpty ? "添加待办，按回车保存" : draftState.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(draftState.title.isEmpty ? theme.textTertiary : theme.textPrimary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard !isSnapshotMode else { return }
+                        onSetEditing(true)
+                    }
+            }
+
+            Button {
+                withAnimation(IslandPhysics.microSpring) {
+                    draftState.isHighPriority.toggle()
+                }
+            } label: {
+                Image(systemName: draftState.isHighPriority ? "flag.fill" : "flag")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(draftState.isHighPriority ? theme.primaryAccent : theme.textTertiary)
+                    .frame(width: 22, height: 22)
+                    .background(
+                        Circle()
+                            .fill(draftState.isHighPriority ? theme.surfaceTint : Color.clear)
+                    )
+            }
+            .buttonStyle(IslandPressButtonStyle())
+            .help(draftState.isHighPriority ? "已标为重要待办" : "标为重要待办")
+
+            Button {
+                submitDraft()
+            } label: {
+                Text("添加")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(canSubmit ? theme.primaryButtonForeground : theme.textTertiary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 22)
+                    .background(
+                        CapsulePillShape()
+                            .fill(
+                                canSubmit
+                                    ? AnyShapeStyle(theme.primaryButtonGradient)
+                                    : AnyShapeStyle(theme.cardFill)
+                            )
+                    )
+            }
+            .buttonStyle(IslandPressButtonStyle())
+            .disabled(!canSubmit)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 33)
+        .background(
+            barShape.fill(isEditing ? theme.surfaceTint : theme.cardFill)
+        )
+        .overlay(
+            barShape.strokeBorder(
+                isEditing ? theme.pillBorder : theme.hairlineSubtle,
+                lineWidth: isEditing ? 0.9 : 0.65
+            )
+        )
+        .contentShape(barShape)
+        .onTapGesture {
+            guard !isSnapshotMode, !isEditing else { return }
+            onSetEditing(true)
+        }
+        .onChange(of: isInputFocused) { _, focused in
+            onSetEditing(focused)
+        }
+        .onChange(of: isEditing) { _, editing in
+            if !editing && isInputFocused {
+                isInputFocused = false
             }
         }
+        .onDisappear {
+            if isInputFocused {
+                isInputFocused = false
+            }
+        }
+    }
+
+    private func submitDraft() {
+        let trimmed = draftState.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            isInputFocused = false
+            onSetEditing(false)
+            return
+        }
+        let priority: TodoPriority = draftState.isHighPriority ? .high : .normal
+        onSubmit(trimmed, priority)
+        draftState.title = ""
+        draftState.isHighPriority = false
         isInputFocused = false
-        store.setEditingTodo(false)
+        onSetEditing(false)
     }
 }
 
 @MainActor
+private final class TodoDraftState: ObservableObject {
+    @Published var title: String = ""
+    @Published var isHighPriority: Bool = false
+}
+
+@MainActor
 private final class TodoTabUIState: ObservableObject {
-    @Published var draftTitle: String = ""
-    @Published var draftIsHighPriority: Bool = false
     @Published var showPendingOnly: Bool = false
     @Published var emptyHovered = false
 }

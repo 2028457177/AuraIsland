@@ -3,13 +3,24 @@ import SwiftUI
 
 /// Renders real album artwork (`NSImage` from Apple Music / Spotify) when available,
 /// or a theme-harmonized moonlit landscape when a track has no embedded art.
-public struct ProceduralArtworkView: View {
+public struct ProceduralArtworkView: View, Equatable {
     public let track: MediaTrack
     public let size: CGFloat
     public let cornerRadius: CGFloat
     public let isPlaying: Bool
     public let showGloss: Bool
     public let theme: IslandTheme
+
+    public static func == (lhs: ProceduralArtworkView, rhs: ProceduralArtworkView) -> Bool {
+        lhs.track.id == rhs.track.id
+            && lhs.track.artworkData?.count == rhs.track.artworkData?.count
+            && lhs.track.palette.seed == rhs.track.palette.seed
+            && lhs.size == rhs.size
+            && lhs.cornerRadius == rhs.cornerRadius
+            && lhs.isPlaying == rhs.isPlaying
+            && lhs.showGloss == rhs.showGloss
+            && lhs.theme == rhs.theme
+    }
 
     public init(
         track: MediaTrack,

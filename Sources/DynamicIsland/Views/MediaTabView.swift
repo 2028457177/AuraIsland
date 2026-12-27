@@ -82,7 +82,8 @@ public struct MediaTabView: View {
         .padding(.leading, isNotched ? 16 : 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
-            InteractiveCoast(theme: theme, isDay: isDay, isSnapshot: store.isSnapshotMode)
+            InteractiveCoast(theme: theme, isDay: isDay, isSnapshot: store.isSnapshotMode,
+                             isVisible: store.mode == .expanded && store.activeTab == .media)
                 .padding(.horizontal, -18)
                 .padding(.bottom, -16)
                 .padding(.top, -8)
@@ -105,6 +106,7 @@ public struct MediaTabView: View {
                     showGloss: true,
                     theme: theme
                 )
+                .equatable()
 
                 VStack(alignment: .leading, spacing: store.isThemePickerOpen ? 8 : (isNotched ? 11 : 8)) {
                     HStack(alignment: .top, spacing: 12) {
@@ -137,9 +139,11 @@ public struct MediaTabView: View {
                         AudioVisualizerView(
                             isPlaying: store.media.isPlaying,
                             colors: theme.accentColors,
+                            player: track.source.bundleIdentifier,
                             style: .expanded,
                             bpm: track.bpmHint,
                             seed: track.palette.seed,
+                            isPausedTimeline: store.mode != .expanded,
                             staticPhase: store.isSnapshotMode ? 1.85 : nil,
                             usesSegmentedBars: theme.usesSegmentedBars
                         )

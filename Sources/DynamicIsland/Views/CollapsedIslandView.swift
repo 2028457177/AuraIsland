@@ -79,6 +79,7 @@ public struct CollapsedIslandView: View {
                 showGloss: true,
                 theme: theme
             )
+            .equatable()
         } else if !store.shelf.isEmpty {
             Image(systemName: "tray.full.fill")
                 .font(.system(size: 11, weight: .semibold))
@@ -102,14 +103,15 @@ public struct CollapsedIslandView: View {
             AudioVisualizerView(
                 isPlaying: true,
                 colors: theme.accentColors,
-                style: .compact,
+                player: store.media.currentTrack.source.bundleIdentifier,
+                style: .notch,
                 bpm: store.media.currentTrack.bpmHint,
                 seed: store.media.currentTrack.palette.seed,
                 isPausedTimeline: store.isSnapshotMode || store.mode != .collapsed,
                 staticPhase: store.isSnapshotMode ? 2.35 : nil,
                 usesSegmentedBars: theme.usesSegmentedBars
             )
-            .frame(width: 24, height: 15)
+            .frame(width: 35, height: min(26, dimensions.height - 7))
         } else if !store.shelf.isEmpty {
             Text(store.shelf.count > 99 ? "99+" : String(store.shelf.count))
                 .font(.system(size: 11, weight: .bold, design: .rounded))

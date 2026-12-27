@@ -525,7 +525,7 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
     private var artworkCache: [String: Data] = [:]
     private var artworkCacheOrder: [String] = []
     private var inFlightArtworkKeys: Set<String> = []
-    // Accessed strictly on serial `queue` to reuse compiled OSA scripts without 2.2s heap churn.
+    // Accessed strictly on serial `queue` to reuse compiled OSA scripts without repeated compilation churn.
     private var compiledScripts: [PrecompiledScript: NSAppleScript] = [:]
 
     func invalidateCompiledScripts(for bundleID: String? = nil) {
@@ -874,7 +874,10 @@ public final class MediaMonitor: ObservableObject {
     private var artworkTask: Task<Void, Never>?
     private var quickRefreshTask: Task<Void, Never>?
     private var workspaceObservers: [NSObjectProtocol] = []
+    private var distributedObservers: [NSObjectProtocol] = []
     private var isMonitoring: Bool = false
+    private var isDisplayActive: Bool = true
+    private var runningPlayers: Set<String> = []
     private var isProgressVisible: Bool = true
     private var backgroundElapsedTime: TimeInterval = 0
     private var lastElapsedSyncDate: Date = Date()
@@ -893,6 +896,9 @@ public final class MediaMonitor: ObservableObject {
         quickRefreshTask?.cancel()
         for observer in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+        for observer in distributedObservers {
+            DistributedNotificationCenter.default().removeObserver(observer)
         }
     }
 
@@ -920,9 +926,10 @@ public final class MediaMonitor: ObservableObject {
         isProgressVisible = visible
 
         if visible && hasActiveTrack {
+            let now = Date()
+            let delta = max(0, now.timeIntervalSince(lastElapsedSyncDate))
             let syncedElapsed: TimeInterval
             if isPlaying {
-                let delta = max(0, Date().timeIntervalSince(lastElapsedSyncDate))
                 syncedElapsed = min(currentTrack.duration, backgroundElapsedTime + delta)
             } else {
                 syncedElapsed = min(currentTrack.duration, backgroundElapsedTime)
@@ -931,10 +938,32 @@ public final class MediaMonitor: ObservableObject {
                 elapsedTime = syncedElapsed
             }
             backgroundElapsedTime = syncedElapsed
-            lastElapsedSyncDate = Date()
+            lastElapsedSyncDate = now
+
+            if isMonitoring && isDisplayActive && isPlaying && delta >= 3.0 {
+                scheduleQuickRefresh(delayNanoseconds: 40_000_000)
+            }
         }
 
         updatePlaybackTickState()
+    }
+
+    public func setDisplayActive(_ active: Bool) {
+        guard isDisplayActive != active else { return }
+        isDisplayActive = active
+
+        guard isMonitoring else { return }
+        if active {
+            syncMonitoringWithRunningApps(pollImmediately: true)
+            updatePlaybackTickState()
+        } else {
+            pollTask?.cancel()
+            pollTask = nil
+            tickTask?.cancel()
+            tickTask = nil
+            quickRefreshTask?.cancel()
+            quickRefreshTask = nil
+        }
     }
 
     public func openMusicApp(_ app: InstalledMusicApp) {
@@ -981,6 +1010,7 @@ public final class MediaMonitor: ObservableObject {
 
     public func stopMonitoring() {
         isMonitoring = false
+        runningPlayers.removeAll()
         removeWorkspaceObservers()
         startupTask?.cancel()
         startupTask = nil
@@ -1102,6 +1132,27 @@ public final class MediaMonitor: ObservableObject {
         }
 
         workspaceObservers = [launchObserver, terminateObserver]
+
+        let distCenter = DistributedNotificationCenter.default()
+        let musicObserver = distCenter.addObserver(
+            forName: NSNotification.Name("com.apple.Music.playerInfo"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleDistributedPlayerNotification(bundleID: MediaSource.appleMusic.bundleIdentifier)
+            }
+        }
+        let spotifyObserver = distCenter.addObserver(
+            forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleDistributedPlayerNotification(bundleID: MediaSource.spotify.bundleIdentifier)
+            }
+        }
+        distributedObservers = [musicObserver, spotifyObserver]
     }
 
     private func removeWorkspaceObservers() {
@@ -1110,6 +1161,21 @@ public final class MediaMonitor: ObservableObject {
             center.removeObserver(observer)
         }
         workspaceObservers.removeAll()
+
+        let distCenter = DistributedNotificationCenter.default()
+        for observer in distributedObservers {
+            distCenter.removeObserver(observer)
+        }
+        distributedObservers.removeAll()
+    }
+
+    private func handleDistributedPlayerNotification(bundleID: String) {
+        guard isMonitoring, isDisplayActive else { return }
+        if !runningPlayers.contains(bundleID) {
+            syncMonitoringWithRunningApps(pollImmediately: true)
+            return
+        }
+        scheduleQuickRefresh(delayNanoseconds: 60_000_000)
     }
 
     private func handleWorkspaceAppEvent(bundleID: String?, launched: Bool) {
@@ -1151,10 +1217,12 @@ public final class MediaMonitor: ObservableObject {
 
     private func syncMonitoringWithRunningApps(pollImmediately: Bool) {
         guard isMonitoring else { return }
-        let runningIDs = runningSupportedBundleIDs()
-        updateFallbackPlayer(runningIDs: runningIDs)
+        // Launch and termination notifications refresh this set. Polling
+        // playback position should never enumerate unrelated applications.
+        runningPlayers = runningSupportedBundleIDs()
+        updateFallbackPlayer(runningIDs: runningPlayers)
 
-        let hasScriptablePlayer = !Self.scriptableBundleIDs.isDisjoint(with: runningIDs)
+        let hasScriptablePlayer = !Self.scriptableBundleIDs.isDisjoint(with: runningPlayers)
         guard hasScriptablePlayer else {
             pollTask?.cancel()
             pollTask = nil
@@ -1166,34 +1234,48 @@ public final class MediaMonitor: ObservableObject {
             return
         }
 
+        guard isDisplayActive else {
+            pollTask?.cancel()
+            pollTask = nil
+            quickRefreshTask?.cancel()
+            quickRefreshTask = nil
+            return
+        }
+
         if pollTask == nil || pollImmediately {
             pollTask?.cancel()
             pollTask = Task { [weak self] in
-                while !Task.isCancelled, let self, self.isMonitoring {
+                while !Task.isCancelled, let self, self.isMonitoring, self.isDisplayActive {
                     await self.pollLiveMediaIfNeeded()
-                    guard !Task.isCancelled && self.isMonitoring else { break }
-                    // Adaptive interval: 2.2s while actively playing; 3.5s while paused; 4.2s when player is open with no active track.
-                    let intervalNs: UInt64
-                    if self.isPlaying {
-                        intervalNs = 2_200_000_000
-                    } else if self.hasActiveTrack {
-                        intervalNs = 3_500_000_000
+                    guard !Task.isCancelled && self.isMonitoring && self.isDisplayActive else { break }
+                    // Distributed notifications deliver play/pause/track transitions immediately.
+                    // Keep AppleScript polling sparse: 4.5s only when scrubber/Peek is visible;
+                    // 12s while playing collapsed; 15s while paused or idle.
+                    let interval: Duration
+                    let tolerance: Duration
+                    if self.isPlaying && self.isProgressVisible {
+                        interval = .milliseconds(4_500)
+                        tolerance = .milliseconds(250)
+                    } else if self.isPlaying {
+                        interval = .seconds(12)
+                        tolerance = .milliseconds(500)
                     } else {
-                        intervalNs = 4_200_000_000
+                        interval = .seconds(15)
+                        tolerance = .milliseconds(500)
                     }
-                    try? await Task.sleep(nanoseconds: intervalNs)
+                    try? await Task.sleep(for: interval, tolerance: tolerance)
                 }
             }
         }
     }
 
     private func updatePlaybackTickState() {
-        let shouldTick = isMonitoring && hasActiveTrack && isPlaying && isProgressVisible
+        let shouldTick = isMonitoring && isDisplayActive && hasActiveTrack && isPlaying && isProgressVisible
         if shouldTick {
             guard tickTask == nil else { return }
             tickTask = Task { [weak self] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    try? await Task.sleep(for: .milliseconds(500), tolerance: .milliseconds(50))
                     guard !Task.isCancelled, let self else { break }
                     self.advancePlaybackTick()
                 }
@@ -1240,17 +1322,8 @@ public final class MediaMonitor: ObservableObject {
     }
 
     private func pollLiveMediaIfNeeded() async {
-        let runningIDs = runningSupportedBundleIDs()
-        updateFallbackPlayer(runningIDs: runningIDs)
-
-        guard !Self.scriptableBundleIDs.isDisjoint(with: runningIDs) else {
-            pollTask?.cancel()
-            pollTask = nil
-            clearActiveTrackIfNeeded()
-            return
-        }
-
-        let result = await bridge.queryActivePlayer(runningBundleIDs: runningIDs)
+        guard isMonitoring, !Self.scriptableBundleIDs.isDisjoint(with: runningPlayers) else { return }
+        let result = await bridge.queryActivePlayer(runningBundleIDs: runningPlayers)
         guard !Task.isCancelled, isMonitoring else { return }
         guard let live = result else {
             clearActiveTrackIfNeeded()
@@ -1261,18 +1334,6 @@ public final class MediaMonitor: ObservableObject {
         let existingArt = (currentTrack.id == trackKey ? currentTrack.artworkData : nil)
             ?? bridge.cachedArtwork(for: trackKey)
 
-        let liveTrack = MediaTrack(
-            id: trackKey,
-            title: live.title,
-            artist: live.artist,
-            album: live.album,
-            duration: live.duration,
-            source: live.source,
-            palette: ArtworkPalette.procedural(forKey: trackKey),
-            artworkData: existingArt,
-            bpmHint: 108
-        )
-
         let isNewTrack = currentTrack.id != trackKey
         if !isUsingLivePlayer {
             isUsingLivePlayer = true
@@ -1280,14 +1341,21 @@ public final class MediaMonitor: ObservableObject {
         if !hasActiveTrack {
             hasActiveTrack = true
         }
-        if currentTrack != liveTrack {
-            currentTrack = liveTrack
+        if isNewTrack || currentTrack.album != live.album || currentTrack.duration != max(1, live.duration)
+            || currentTrack.title != live.title || currentTrack.artist != live.artist
+            || (currentTrack.artworkData == nil && existingArt != nil) {
+            currentTrack = MediaTrack(
+                id: trackKey, title: live.title, artist: live.artist, album: live.album,
+                duration: live.duration, source: live.source,
+                palette: isNewTrack ? ArtworkPalette.procedural(forKey: trackKey) : currentTrack.palette,
+                artworkData: existingArt, bpmHint: 108
+            )
         }
         if isPlaying != live.isPlaying {
             isPlaying = live.isPlaying
         }
 
-        let clampedElapsed = min(liveTrack.duration, max(0, live.elapsed))
+        let clampedElapsed = min(currentTrack.duration, max(0, live.elapsed))
         backgroundElapsedTime = clampedElapsed
         lastElapsedSyncDate = Date()
 
@@ -1334,11 +1402,12 @@ public final class MediaMonitor: ObservableObject {
         }
     }
 
-    private func scheduleQuickRefresh() {
+    private func scheduleQuickRefresh(delayNanoseconds: UInt64 = 350_000_000) {
+        guard isMonitoring, isDisplayActive else { return }
         quickRefreshTask?.cancel()
         quickRefreshTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard !Task.isCancelled, let self else { return }
+            try? await Task.sleep(nanoseconds: delayNanoseconds)
+            guard !Task.isCancelled, let self, self.isMonitoring, self.isDisplayActive else { return }
             await self.pollLiveMediaIfNeeded()
         }
     }

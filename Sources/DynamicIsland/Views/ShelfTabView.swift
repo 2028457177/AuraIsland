@@ -352,7 +352,8 @@ public struct ShelfTabView: View {
         let isSelected = uiState.selectedIDs.contains(item.id)
         return ShelfFileRowView(
             item: item,
-            store: store,
+            shelf: shelf,
+            isSnapshotMode: store.isSnapshotMode,
             theme: theme,
             rowHeight: rowHeight,
             isSelected: isSelected,
@@ -582,7 +583,8 @@ private final class ThumbnailState: ObservableObject {
 
 private struct ShelfFileRowView: View {
     let item: ShelfFileItem
-    @ObservedObject var store: IslandStateStore
+    let shelf: ShelfStore
+    let isSnapshotMode: Bool
     let theme: IslandTheme
     let rowHeight: CGFloat
     let isSelected: Bool
@@ -636,8 +638,8 @@ private struct ShelfFileRowView: View {
             .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.08))
             .help(isSelected ? "取消勾选" : "勾选用于批量发送/复制")
 
-            ShelfThumbnail(item: item, shelf: store.shelf, theme: theme,
-                           categoryTint: categoryTint, isSnapshot: store.isSnapshotMode)
+            ShelfThumbnail(item: item, shelf: shelf, theme: theme,
+                           categoryTint: categoryTint, isSnapshot: isSnapshotMode)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(item.name)
@@ -770,38 +772,10 @@ private struct ShelfZoneDropModifier: ViewModifier {
     func body(content: Content) -> some View {
         if isEnabled {
             content.onDrop(of: [.fileURL], isTargeted: $isTargeted) { providers in
-                let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-                guard !fileProviders.isEmpty else { return false }
-
-                let group = DispatchGroup()
-                let lock = NSLock()
-                var resolvedURLs: [URL] = []
-
-                for provider in fileProviders {
-                    group.enter()
-                    provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                        defer { group.leave() }
-                        var url: URL?
-                        if let data = item as? Data {
-                            url = URL(dataRepresentation: data, relativeTo: nil)
-                        } else if let directURL = item as? URL {
-                            url = directURL
-                        } else if let nsURL = item as? NSURL {
-                            url = nsURL as URL
-                        }
-                        if let validURL = url, validURL.isFileURL {
-                            lock.lock()
-                            resolvedURLs.append(validURL)
-                            lock.unlock()
-                        }
-                    }
-                }
-
-                group.notify(queue: .main) {
+                ShelfDropLoader.loadFileURLs(from: providers) { resolvedURLs in
                     guard !resolvedURLs.isEmpty else { return }
                     onDropURLs(resolvedURLs)
                 }
-                return true
             }
         } else {
             content

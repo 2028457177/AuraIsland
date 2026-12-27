@@ -2,21 +2,52 @@ import SwiftUI
 
 /// AuraIsland System Telemetry & Quick-Control Cockpit with bold numeric hierarchy
 /// and full theme-reactive materiality.
+/// Splits telemetry observation (`SystemTelemetryRow`) from interactive controls
+/// (`SystemQuickControlBar`) so 1.5s CPU/MEM ticks never invalidate controls and
+/// volume drags never redraw the battery gauge or Bezier sparklines.
 public struct SystemTabView: View {
     @ObservedObject public var store: IslandStateStore
-    @ObservedObject private var metrics: SystemMetricsService
-    @ObservedObject private var controls: SystemControlService
-    @StateObject private var volumeDragState = VolumeDragState()
 
     public init(store: IslandStateStore) {
         self.store = store
-        self.metrics = store.metrics
-        self.controls = store.systemControl
     }
 
     private var theme: IslandTheme { store.currentTheme }
-    private var snapshot: SystemMetricsSnapshot { metrics.current }
     private var isNotched: Bool { store.notchMetrics.hasNotch }
+
+    public var body: some View {
+        let cardsHeight: CGFloat = store.isThemePickerOpen
+            ? (isNotched ? 104 : 75)
+            : (isNotched ? 142 : 104)
+
+        VStack(spacing: store.isThemePickerOpen ? 9 : (isNotched ? 12 : 9)) {
+            SystemTelemetryRow(
+                metrics: store.metrics,
+                theme: theme,
+                isNotched: isNotched,
+                isThemePickerOpen: store.isThemePickerOpen,
+                cardsHeight: cardsHeight
+            )
+
+            SystemQuickControlBar(
+                controls: store.systemControl,
+                theme: theme
+            )
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Top Telemetry Row (Observes `SystemMetricsService` Only)
+
+private struct SystemTelemetryRow: View {
+    @ObservedObject var metrics: SystemMetricsService
+    let theme: IslandTheme
+    let isNotched: Bool
+    let isThemePickerOpen: Bool
+    let cardsHeight: CGFloat
+
+    private var snapshot: SystemMetricsSnapshot { metrics.current }
 
     private var batteryRingColor: Color {
         let battery = snapshot.battery
@@ -26,59 +57,34 @@ public struct SystemTabView: View {
         return IslandColors.statusSuccess
     }
 
-    private var displayedVolumeFraction: Double {
-        if controls.isMuted && volumeDragState.dragFraction == nil {
-            return 0
+    var body: some View {
+        HStack(spacing: isNotched ? 12 : 10) {
+            batteryCard(height: cardsHeight)
+            sparklineMetricCard(
+                title: "CPU",
+                valueText: "\(snapshot.cpuPercent)%",
+                subtitle: "实时负载",
+                points: metrics.cpuHistory,
+                lineColors: theme.cpuSparklineColors,
+                accentColor: theme.cpuSparklineColors.first ?? theme.primaryAccent,
+                height: cardsHeight
+            )
+            sparklineMetricCard(
+                title: "MEM",
+                valueText: "\(snapshot.memoryPercent)%",
+                subtitle: snapshot.formattedMemorySummary,
+                points: metrics.memoryHistory,
+                lineColors: theme.memSparklineColors,
+                accentColor: theme.memSparklineColors.first ?? theme.secondaryAccent,
+                height: cardsHeight
+            )
         }
-        return volumeDragState.dragFraction ?? controls.volumeFraction
+        .frame(height: cardsHeight)
     }
-
-    private var displayedVolumePercent: Int {
-        if let drag = volumeDragState.dragFraction {
-            return Int((drag * 100.0).rounded())
-        }
-        return controls.isMuted ? 0 : controls.volume
-    }
-
-    public var body: some View {
-        let cardsHeight: CGFloat = store.isThemePickerOpen
-            ? (isNotched ? 104 : 75)
-            : (isNotched ? 142 : 104)
-
-        VStack(spacing: store.isThemePickerOpen ? 9 : (isNotched ? 12 : 9)) {
-            HStack(spacing: isNotched ? 12 : 10) {
-                batteryCard(height: cardsHeight)
-                sparklineMetricCard(
-                    title: "CPU",
-                    valueText: "\(snapshot.cpuPercent)%",
-                    subtitle: "实时负载",
-                    points: metrics.cpuHistory,
-                    lineColors: theme.cpuSparklineColors,
-                    accentColor: theme.cpuSparklineColors.first ?? theme.primaryAccent,
-                    height: cardsHeight
-                )
-                sparklineMetricCard(
-                    title: "MEM",
-                    valueText: "\(snapshot.memoryPercent)%",
-                    subtitle: snapshot.formattedMemorySummary,
-                    points: metrics.memoryHistory,
-                    lineColors: theme.memSparklineColors,
-                    accentColor: theme.memSparklineColors.first ?? theme.secondaryAccent,
-                    height: cardsHeight
-                )
-            }
-            .frame(height: cardsHeight)
-
-            quickControlBar
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    // MARK: - Top Telemetry Row
 
     private func batteryCard(height: CGFloat) -> some View {
         let battery = snapshot.battery
-        let ringSize: CGFloat = store.isThemePickerOpen ? (isNotched ? 54 : 40) : (isNotched ? IslandLayout.batteryRingDiameter : 56)
+        let ringSize: CGFloat = isThemePickerOpen ? (isNotched ? 54 : 40) : (isNotched ? IslandLayout.batteryRingDiameter : 56)
 
         return VStack(spacing: 0) {
             Spacer(minLength: 0)
@@ -86,14 +92,7 @@ public struct SystemTabView: View {
             ZStack {
                 // Braun Hardware precision watch-dial radial ticks around the gauge
                 if theme.usesPrecisionDialDetails && ringSize >= 54 {
-                    ForEach(0..<16, id: \.self) { tick in
-                        let isMajor = tick % 4 == 0
-                        Rectangle()
-                            .fill(theme.textSecondary.opacity(isMajor ? 0.65 : 0.36))
-                            .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
-                            .offset(y: -(ringSize * 0.5 + 6.5))
-                            .rotationEffect(.degrees(Double(tick) * 22.5))
-                    }
+                    PrecisionDialTicks(ringDiameter: ringSize, color: theme.textSecondary)
                 }
 
                 Circle()
@@ -117,11 +116,11 @@ public struct SystemTabView: View {
                 VStack(spacing: 1) {
                     if battery.isCharging {
                         Image(systemName: "bolt.fill")
-                            .font(.system(size: store.isThemePickerOpen ? 8.5 : (isNotched ? 9.5 : 8.5), weight: .bold))
+                            .font(.system(size: isThemePickerOpen ? 8.5 : (isNotched ? 9.5 : 8.5), weight: .bold))
                             .foregroundStyle(batteryRingColor)
                     }
                     Text("\(battery.percentage)%")
-                        .font(.system(size: store.isThemePickerOpen ? 12 : (isNotched ? 14.5 : 12.5), weight: .bold, design: .monospaced))
+                        .font(.system(size: isThemePickerOpen ? 12 : (isNotched ? 14.5 : 12.5), weight: .bold, design: .monospaced))
                         .foregroundStyle(theme.textPrimary)
                         .islandTabularNumbers()
                 }
@@ -136,7 +135,7 @@ public struct SystemTabView: View {
                 .minimumScaleFactor(0.85)
         }
         .padding(.horizontal, 11)
-        .padding(.vertical, store.isThemePickerOpen ? 7 : 10)
+        .padding(.vertical, isThemePickerOpen ? 7 : 10)
         .frame(width: isNotched ? 136 : 114, height: height)
         .islandCardSurface(theme: theme, cornerRadius: 15)
     }
@@ -150,7 +149,7 @@ public struct SystemTabView: View {
         accentColor: Color,
         height: CGFloat
     ) -> some View {
-        VStack(alignment: .leading, spacing: store.isThemePickerOpen ? 4 : 6) {
+        VStack(alignment: .leading, spacing: isThemePickerOpen ? 4 : 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(title)
                     .font(.system(size: 10, weight: .bold, design: theme.usesTechnicalTypography ? .monospaced : .default))
@@ -173,6 +172,7 @@ public struct SystemTabView: View {
                 dotColor: theme.textPrimary,
                 usesPrecisionGrid: theme.usesPrecisionDialDetails
             )
+            .equatable()
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             HStack {
@@ -185,42 +185,24 @@ public struct SystemTabView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, store.isThemePickerOpen ? 7 : 10)
+        .padding(.vertical, isThemePickerOpen ? 7 : 10)
         .frame(maxWidth: .infinity)
         .frame(height: height)
         .islandCardSurface(theme: theme, cornerRadius: 15)
     }
+}
 
-    // MARK: - Bottom Quick-Control Strip
+// MARK: - Bottom Quick-Control Strip (Observes `SystemControlService` Only)
 
-    private var quickControlBar: some View {
+private struct SystemQuickControlBar: View {
+    @ObservedObject var controls: SystemControlService
+    let theme: IslandTheme
+
+    var body: some View {
         let barH = IslandControlTokens.quickControlBarHeight
 
-        return HStack(spacing: 8) {
-            HStack(spacing: 9) {
-                Button {
-                    controls.toggleMute()
-                } label: {
-                    Image(systemName: controls.volumeSymbolName)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(controls.isMuted ? theme.textTertiary : theme.primaryAccent)
-                        .frame(width: 22, height: 22)
-                }
-                .buttonStyle(IslandPressButtonStyle())
-                .help(controls.isMuted ? "取消静音" : "一键静音")
-
-                volumeSliderTrack
-
-                Text(controls.isMuted ? "静音" : "\(displayedVolumePercent)%")
-                    .font(IslandTypography.monoMicro)
-                    .foregroundStyle(controls.isMuted ? theme.textTertiary : theme.textSecondary)
-                    .frame(width: 30, alignment: .trailing)
-                    .islandTabularNumbers()
-            }
-            .padding(.horizontal, 11)
-            .frame(maxWidth: .infinity)
-            .frame(height: barH)
-            .islandControlBarSurface(theme: theme, isHighlighted: volumeDragState.dragFraction != nil)
+        HStack(spacing: 8) {
+            VolumeControlPill(controls: controls, theme: theme, height: barH)
 
             Button {
                 withAnimation(IslandPhysics.microSpring) {
@@ -269,6 +251,55 @@ public struct SystemTabView: View {
             .buttonStyle(IslandPressButtonStyle())
             .help("区域截屏并复制到剪贴板")
         }
+    }
+}
+
+/// Isolated volume slider container so drag/hover updates never re-render sibling quick controls or telemetry cards.
+private struct VolumeControlPill: View {
+    @ObservedObject var controls: SystemControlService
+    let theme: IslandTheme
+    let height: CGFloat
+    @StateObject private var volumeDragState = VolumeDragState()
+
+    private var displayedVolumeFraction: Double {
+        if controls.isMuted && volumeDragState.dragFraction == nil {
+            return 0
+        }
+        return volumeDragState.dragFraction ?? controls.volumeFraction
+    }
+
+    private var displayedVolumePercent: Int {
+        if let drag = volumeDragState.dragFraction {
+            return Int((drag * 100.0).rounded())
+        }
+        return controls.isMuted ? 0 : controls.volume
+    }
+
+    var body: some View {
+        HStack(spacing: 9) {
+            Button {
+                controls.toggleMute()
+            } label: {
+                Image(systemName: controls.volumeSymbolName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(controls.isMuted ? theme.textTertiary : theme.primaryAccent)
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(IslandPressButtonStyle())
+            .help(controls.isMuted ? "取消静音" : "一键静音")
+
+            volumeSliderTrack
+
+            Text(controls.isMuted ? "静音" : "\(displayedVolumePercent)%")
+                .font(IslandTypography.monoMicro)
+                .foregroundStyle(controls.isMuted ? theme.textTertiary : theme.textSecondary)
+                .frame(width: 30, alignment: .trailing)
+                .islandTabularNumbers()
+        }
+        .padding(.horizontal, 11)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .islandControlBarSurface(theme: theme, isHighlighted: volumeDragState.dragFraction != nil)
     }
 
     private var volumeSliderTrack: some View {
@@ -334,7 +365,7 @@ private final class VolumeDragState: ObservableObject {
 
 // MARK: - Smooth Gradient-Area Sparkline
 
-private struct SparklineAreaChart: View {
+private struct SparklineAreaChart: View, Equatable {
     let points: [Double]
     let lineColors: [Color]
     let accentColor: Color

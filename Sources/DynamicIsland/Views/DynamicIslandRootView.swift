@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Top-level AuraIsland 1.0 container engineered for 120fps liquid morphing:
 /// - **Single persistent geometry shell**: `NotchIslandShape`, `NotchIslandRimShape`,
-///   internal Midnight Rose velvet atmosphere, shimmer, and aurora rim are NEVER destroyed across states.
+///   theme atmosphere, and aurora rim preserve identity across states.
 /// - **Locked intrinsic child layouts**: Expanded, Peek, Collapsed, HUD, and Drag views always
 ///   lay out at their target intrinsic sizes in a top-aligned overlay clipped by `NotchIslandShape`.
 /// - **Single-source hover**: When hosted inside `IslandWindowController` (`usePanelCanvasFrame == true`),
@@ -97,12 +97,9 @@ public struct DynamicIslandRootView: View {
             ? HighlightTrigger(mode: store.mode, tab: store.activeTab,
                                hovered: store.isHovering, dragging: store.isDraggingFile) : nil
         let animateSurface = highlight != nil && interaction.highlightStart != nil
-        let shouldMountSurface = !isFlush || (!store.isSnapshotMode && interaction.keepSurfaceMounted)
         let surfaceVisibility: Double = isFlush ? 0.0 : 1.0
 
         let hasCollapsedRim = showActiveCollapsed || isHorizontalNotchHUD
-        let shouldMountCollapsedRim = hasCollapsedRim
-            || (!store.isSnapshotMode && (interaction.keepCollapsedMounted || (interaction.keepHUDMounted && store.notchMetrics.hasNotch)))
         let collapsedRimOpacity: Double = hasCollapsedRim ? 0.72 : 0.0
 
         let baseActiveRimOpacity: Double = store.isHovering || isExpanded ? 0.96 : 0.76
@@ -114,14 +111,16 @@ public struct DynamicIslandRootView: View {
 
         // Exact pure #000000 hardware top band height so ZERO shimmer, gradient, or rose bloom ever leaks
         // into the physical MacBook Air M5 notch zone above the workspace deck.
+        // Compositing an opaque-to-clear #000000 veil over the #000000-backed surface is pixel-identical
+        // to masking the surface with an inverted alpha gradient, without an offscreen render-target pass.
         let hardwareTopBandHeight: CGFloat = dim.hasHardwareNotch ? (store.notchMetrics.height + 5.0) : 0
         let topBandRatio = effectiveHeight > 1 ? min(0.45, hardwareTopBandHeight / effectiveHeight) : 0
-        let belowNotchMask = LinearGradient(
+        let topNotchVeil = LinearGradient(
             stops: [
-                .init(color: .clear, location: 0.0),
-                .init(color: .clear, location: topBandRatio),
-                .init(color: .white, location: min(1.0, topBandRatio + 0.06)),
-                .init(color: .white, location: 1.0)
+                .init(color: IslandColors.hardwareBlack, location: 0.0),
+                .init(color: IslandColors.hardwareBlack, location: topBandRatio),
+                .init(color: .clear, location: min(1.0, topBandRatio + 0.06)),
+                .init(color: .clear, location: 1.0)
             ],
             startPoint: .top,
             endPoint: .bottom
@@ -135,54 +134,44 @@ public struct DynamicIslandRootView: View {
                 .fill(IslandColors.hardwareBlack)
 
             // 2-4. Active theme depth, atmosphere, caustic bounce, and specular shimmer:
-            // Combined under ONE belowNotchMask, smoothly faded during the 0.38s collapse settle window,
-            // and completely unmounted once settled flush with the notch (zero idle GPU buffers).
-            if shouldMountSurface {
-                ZStack(alignment: .top) {
-                    theme.bodyGradient
+            // Kept permanently mounted at opacity 0 when flush so the first expand after resting
+            // preserves persistent layer identity and never pops at destination bounds.
+            ZStack(alignment: .top) {
+                theme.bodyGradient
 
-                    internalAtmosphereOverlay(dimensions: dim, pullX: pullX, pullY: pullY)
+                internalAtmosphereOverlay(dimensions: dim, pullX: pullX, pullY: pullY)
 
-                    // Razor-tight bottom-edge optical caustic bounce (subtle blown-glass depth without fogging the floor)
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: 0.89),
-                            .init(color: theme.bottomCausticColor.opacity(0.45), location: 0.965),
-                            .init(color: theme.bottomCausticColor.opacity(0.80), location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .opacity(isExpanded ? 0.80 : 0.40)
-                    .allowsHitTesting(false)
-
-                    if baseShimmerOpacity > 0.001 {
-                        Color.clear
-                            .islandSpecularShimmer(
-                                isActive: animateSurface,
-                                tint: theme.tertiaryAccent,
-                                opacity: baseShimmerOpacity,
-                                duration: IslandHighlight.duration,
-                                staticProgress: store.isSnapshotMode ? (showsCollapsed ? nil : 0.36) : nil
-                            )
-                    }
-                }
-                .mask(belowNotchMask)
-                .opacity(surfaceVisibility)
-                .animation(isFlush ? IslandPhysics.contentDisappearAnimation : nil, value: isFlush)
+                // Razor-tight bottom-edge optical caustic bounce (subtle blown-glass depth without fogging the floor)
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .clear, location: 0.89),
+                        .init(color: theme.bottomCausticColor.opacity(0.45), location: 0.965),
+                        .init(color: theme.bottomCausticColor.opacity(0.80), location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .opacity(isExpanded ? 0.80 : 0.40)
                 .allowsHitTesting(false)
-                .transition(.identity)
-            }
 
-            // 5. Dedicated mathematical #000000 hardware-bezel top cap guaranteeing the physical notch vanishes
-            if hardwareTopBandHeight > 0 && shouldMountSurface {
-                Rectangle()
-                    .fill(Color.black)
-                    .frame(height: hardwareTopBandHeight)
+                if (animateSurface || (store.isSnapshotMode && !showsCollapsed)) && baseShimmerOpacity > 0.001 {
+                    Color.clear
+                        .islandSpecularShimmer(
+                            isActive: animateSurface,
+                            tint: theme.tertiaryAccent,
+                            opacity: baseShimmerOpacity,
+                            duration: IslandHighlight.duration,
+                            staticProgress: store.isSnapshotMode ? (showsCollapsed ? nil : 0.36) : nil
+                        )
+                }
+
+                topNotchVeil
                     .allowsHitTesting(false)
-                    .transition(.identity)
             }
+            .opacity(surfaceVisibility)
+            .animation(isFlush ? IslandPhysics.contentDisappearAnimation : nil, value: isFlush)
+            .allowsHitTesting(false)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // 6. Locked-intrinsic-size child content layers mounted in an overlay.
@@ -208,64 +197,54 @@ public struct DynamicIslandRootView: View {
             }
         }
         .clipShape(shape)
-        // Open specular rim for Peek / Expanded / non-notched HUD states (unmounted once settled flush with notch)
+        // Open specular rim, collapsed rim, and aurora rim MUST keep persistent identity
+        // across collapsed/expanded transitions — conditionally inserting an overlay on expand
+        // lays it out at full destination bounds on frame 0 and flashes outside the growing shell.
         .overlay {
-            if shouldMountSurface && baseActiveRimOpacity > 0.001 {
-                rimShape
-                    .stroke(
-                        theme.specularBorderGradient,
-                        style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
-                    )
-                    .opacity(activeRimOpacity)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
+            rimShape
+                .stroke(
+                    theme.specularBorderGradient,
+                    style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
+                )
+                .opacity(activeRimOpacity)
+                .allowsHitTesting(false)
         }
-        // Subtle bottom-wing sheen for active collapsed state (unmounted when settled silent idle)
         .overlay {
-            if shouldMountCollapsedRim {
-                rimShape
-                    .stroke(
-                        theme.collapsedRimGradient,
-                        style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
-                    )
-                    .opacity(collapsedRimOpacity)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
+            rimShape
+                .stroke(
+                    theme.collapsedRimGradient,
+                    style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
+                )
+                .opacity(collapsedRimOpacity)
+                .allowsHitTesting(false)
         }
-        // Rotating aurora rim (fades during collapse and unmounts completely at idle so zero masked GPU buffer persists)
         .overlay {
-            if shouldMountSurface && baseAuroraOpacity > 0.001 {
-                Color.clear
-                    .islandAuroraBorder(
-                        shape: rimShape,
-                        colors: store.effectiveGlowColors,
-                        lineWidth: store.isDraggingFile ? 1.15 : 0.85,
-                        opacity: baseAuroraOpacity,
-                        speed: store.isDraggingFile ? 42 : 20,
-                        isActive: animateSurface,
-                        staticAngleDegrees: store.isSnapshotMode ? 42 : nil
+            Color.clear
+                .islandAuroraBorder(
+                    shape: rimShape,
+                    colors: store.effectiveGlowColors,
+                    lineWidth: store.isDraggingFile ? 1.15 : 0.85,
+                    opacity: baseAuroraOpacity,
+                    speed: store.isDraggingFile ? 42 : 20,
+                    isActive: animateSurface,
+                    staticAngleDegrees: store.isSnapshotMode ? 42 : nil
+                )
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: dim.hasHardwareNotch ? 0.12 : 0.04),
+                            .init(color: .white, location: dim.hasHardwareNotch ? 0.34 : 0.20),
+                            .init(color: .white, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
                     )
-                    .mask(
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.0),
-                                .init(color: .clear, location: dim.hasHardwareNotch ? 0.12 : 0.04),
-                                .init(color: .white, location: dim.hasHardwareNotch ? 0.34 : 0.20),
-                                .init(color: .white, location: 1.0)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .opacity(surfaceVisibility)
-                    .allowsHitTesting(false)
-                    .transition(.opacity)
-            }
+                )
+                .opacity(surfaceVisibility)
+                .allowsHitTesting(false)
         }
-        // The shadow caster must share the shell's identity and bounds. A
-        // newly inserted black shape starts at the full destination size.
+        // The shadow caster and halo share the shell's persistent identity and bounds.
         .background(alignment: .top) {
             shape
                 .fill(IslandColors.hardwareBlack.opacity(surfaceVisibility))
@@ -273,19 +252,18 @@ public struct DynamicIslandRootView: View {
                         radius: isFlush ? 0 : IslandShadow.contactRadius, x: 0,
                         y: isFlush ? 0 : IslandShadow.contactY)
                 .background {
-                    if shouldMountSurface && baseHaloOpacity > 0.001 {
-                        Color.clear
-                            .islandAmbientHalo(
-                                colors: store.effectiveGlowColors,
-                                radius: isExpanded ? 26 : 16,
-                                opacity: haloOpacity,
-                                yOffset: isExpanded ? 10 : 5
-                            )
-                    }
+                    Color.clear
+                        .islandAmbientHalo(
+                            colors: store.effectiveGlowColors,
+                            radius: isExpanded ? 26 : 16,
+                            opacity: haloOpacity,
+                            yOffset: isExpanded ? 10 : 5
+                        )
                 }
                 .allowsHitTesting(false)
         }
-        .modifier(IslandRevealBounds(width: effectiveWidth, height: effectiveHeight))
+        .coordinateSpace(name: IslandShellSpace.bounds)
+        .frame(width: effectiveWidth, height: effectiveHeight, alignment: .top)
         .environment(\.islandHighlightStart, interaction.highlightStart)
         .task(id: highlight) {
             guard let highlight else {
@@ -322,8 +300,7 @@ public struct DynamicIslandRootView: View {
                 showsCollapsed: showActiveCollapsed,
                 showsDrag: showsDragBanner,
                 showsHUD: showsNotchHUD,
-                hudItem: store.transientHUD,
-                showsSurface: !isFlushNotchBar
+                hudItem: store.transientHUD
             )
         }
         .onDisappear {
@@ -371,10 +348,6 @@ public struct DynamicIslandRootView: View {
             if let newHUD {
                 interaction.retainedHUDItem = newHUD
             }
-        }
-        .onChange(of: isFlushNotchBar) { _, flush in
-            guard !store.isSnapshotMode else { return }
-            interaction.setSurfaceActive(!flush)
         }
         .animation(modeAnim, value: store.mode)
         .animation(IslandPhysics.hudPopSpring, value: store.transientHUD)
@@ -667,34 +640,7 @@ public struct DynamicIslandRootView: View {
     }
 
     private func handleDroppedProviders(_ providers: [NSItemProvider], destination: DropDestination) -> Bool {
-        let fileProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-        guard !fileProviders.isEmpty else { return false }
-
-        let group = DispatchGroup()
-        let lock = NSLock()
-        var resolvedURLs: [URL] = []
-
-        for provider in fileProviders {
-            group.enter()
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                defer { group.leave() }
-                var url: URL?
-                if let data = item as? Data {
-                    url = URL(dataRepresentation: data, relativeTo: nil)
-                } else if let directURL = item as? URL {
-                    url = directURL
-                } else if let nsURL = item as? NSURL {
-                    url = nsURL as URL
-                }
-                if let validURL = url, validURL.isFileURL {
-                    lock.lock()
-                    resolvedURLs.append(validURL)
-                    lock.unlock()
-                }
-            }
-        }
-
-        group.notify(queue: .main) {
+        ShelfDropLoader.loadFileURLs(from: providers) { resolvedURLs in
             guard !resolvedURLs.isEmpty else {
                 store.handleFileDragChanged(false)
                 return
@@ -709,8 +655,6 @@ public struct DynamicIslandRootView: View {
                 _ = store.handleAirDropFiles(urls: resolvedURLs)
             }
         }
-
-        return true
     }
 }
 
@@ -735,7 +679,6 @@ private final class RootInteractionState: ObservableObject {
     @Published var keepCollapsedMounted: Bool = false
     @Published var keepDragMounted: Bool = false
     @Published var keepHUDMounted: Bool = false
-    @Published var keepSurfaceMounted: Bool = false
     @Published var retainedHUDItem: TransientHUDItem? = nil
 
     private var expandedUnmountTask: Task<Void, Never>?
@@ -743,7 +686,6 @@ private final class RootInteractionState: ObservableObject {
     private var collapsedUnmountTask: Task<Void, Never>?
     private var dragUnmountTask: Task<Void, Never>?
     private var hudUnmountTask: Task<Void, Never>?
-    private var surfaceUnmountTask: Task<Void, Never>?
 
     deinit {
         expandedUnmountTask?.cancel()
@@ -751,7 +693,6 @@ private final class RootInteractionState: ObservableObject {
         collapsedUnmountTask?.cancel()
         dragUnmountTask?.cancel()
         hudUnmountTask?.cancel()
-        surfaceUnmountTask?.cancel()
     }
 
     func syncMountState(
@@ -760,8 +701,7 @@ private final class RootInteractionState: ObservableObject {
         showsCollapsed: Bool,
         showsDrag: Bool,
         showsHUD: Bool,
-        hudItem: TransientHUDItem?,
-        showsSurface: Bool
+        hudItem: TransientHUDItem?
     ) {
         if isExpanded {
             expandedUnmountTask?.cancel()
@@ -790,11 +730,6 @@ private final class RootInteractionState: ObservableObject {
             hudUnmountTask?.cancel()
             hudUnmountTask = nil
             if !keepHUDMounted { keepHUDMounted = true }
-        }
-        if showsSurface {
-            surfaceUnmountTask?.cancel()
-            surfaceUnmountTask = nil
-            if !keepSurfaceMounted { keepSurfaceMounted = true }
         }
     }
 
@@ -869,19 +804,6 @@ private final class RootInteractionState: ObservableObject {
         }
     }
 
-    func setSurfaceActive(_ active: Bool) {
-        surfaceUnmountTask?.cancel()
-        surfaceUnmountTask = nil
-        if active {
-            if !keepSurfaceMounted { keepSurfaceMounted = true }
-        } else if keepSurfaceMounted {
-            surfaceUnmountTask = scheduleUnmount { state in
-                state.surfaceUnmountTask = nil
-                if state.keepSurfaceMounted { state.keepSurfaceMounted = false }
-            }
-        }
-    }
-
     func cancelAllUnmountTasks() {
         expandedUnmountTask?.cancel()
         expandedUnmountTask = nil
@@ -893,8 +815,6 @@ private final class RootInteractionState: ObservableObject {
         dragUnmountTask = nil
         hudUnmountTask?.cancel()
         hudUnmountTask = nil
-        surfaceUnmountTask?.cancel()
-        surfaceUnmountTask = nil
     }
 
     private func scheduleUnmount(_ apply: @escaping @MainActor (RootInteractionState) -> Void) -> Task<Void, Never> {
@@ -934,23 +854,5 @@ private struct ConditionalHoverModifier: ViewModifier {
         } else {
             content
         }
-    }
-}
-
-/// Give every layer the actual size of this animation frame. This also keeps
-/// newly mounted content pinned to the top edge on the first expansion.
-private struct IslandRevealBounds: ViewModifier, Animatable {
-    var width: CGFloat
-    var height: CGFloat
-
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(width, height) }
-        set { width = newValue.first; height = newValue.second }
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.islandRevealSize, CGSize(width: width, height: height))
-            .frame(width: width, height: height, alignment: .top)
     }
 }

@@ -3,11 +3,14 @@ import SwiftUI
 // MARK: - Island Spring Physics & Jelly Deformation Engine
 
 public enum IslandPhysics {
-    /// Apple native liquid expansion spring: responsive start with refined organic bounce.
-    public static let expandSpring: Animation = .spring(duration: 0.44, bounce: 0.22)
+    /// A short overshoot with a definite end avoids relayout for the long
+    /// sub-pixel tail of a spring on a 600-point wide window.
+    public static let expandSpring: Animation = .timingCurve(0.22, 0.72, 0.22, 1.14, duration: 0.36)
 
-    /// Crisp, clean retraction back into the notch with negligible tail oscillation.
     public static let collapseSpring: Animation = .spring(duration: 0.30, bounce: 0.05)
+
+    /// Reach the exact hardware edge without the last few pixels of spring settling.
+    public static let collapseAnimation: Animation = .timingCurve(0.29, 0.0, 0.13, 1, duration: 0.25)
 
     /// Nimble hover peek expansion.
     public static let peekSpring: Animation = .spring(duration: 0.34, bounce: 0.14)
@@ -38,7 +41,7 @@ public enum IslandPhysics {
         case .peek:
             return peekSpring
         case .collapsed:
-            return collapseSpring
+            return collapseAnimation
         }
     }
 
@@ -61,37 +64,9 @@ public enum IslandPhysics {
         return rawOffset >= 0 ? damped : -damped
     }
 
-    /// Computes a damped 2D rubber-band translation for interactive drag on the island.
-    public static func rubberBandTranslation(
-        _ translation: CGSize,
-        horizontalLimit: CGFloat = 18,
-        verticalLimit: CGFloat = 22
-    ) -> CGSize {
-        let verticalRaw = translation.height >= 0 ? translation.height : translation.height * 0.35
-        return CGSize(
-            width: rubberBandOffset(translation.width, limit: horizontalLimit, resistance: 0.45),
-            height: rubberBandOffset(verticalRaw, limit: verticalLimit, resistance: 0.55)
-        )
-    }
-
     /// Subtle tactile press scale factor.
     public static func pressScale(isPressed: Bool, intensity: CGFloat = 0.032) -> CGFloat {
         isPressed ? max(0.88, 1.0 - intensity) : 1.0
-    }
-
-    /// Subtle volume-preserving squash-and-stretch factors for jelly pull physics.
-    public static func stretchFactors(for translation: CGSize, baseSize: CGSize) -> CGSize {
-        let safeW = max(120, baseSize.width)
-        let safeH = max(36, baseSize.height)
-        let pullY = rubberBandOffset(max(0, translation.height), limit: 18, resistance: 0.5)
-        let pullX = abs(rubberBandOffset(translation.width, limit: 14, resistance: 0.45))
-
-        let scaleY = 1.0 + (pullY / safeH) * 0.16 - (pullX / safeW) * 0.03
-        let scaleX = 1.0 + (pullX / safeW) * 0.08 - (pullY / safeH) * 0.05
-        return CGSize(
-            width: min(1.045, max(0.965, scaleX)),
-            height: min(1.06, max(0.96, scaleY))
-        )
     }
 }
 
