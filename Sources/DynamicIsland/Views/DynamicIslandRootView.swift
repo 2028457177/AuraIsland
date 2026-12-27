@@ -139,8 +139,7 @@ public struct DynamicIslandRootView: View {
             // and completely unmounted once settled flush with the notch (zero idle GPU buffers).
             if shouldMountSurface {
                 ZStack(alignment: .top) {
-                    shape
-                        .fill(theme.bodyGradient)
+                    theme.bodyGradient
 
                     internalAtmosphereOverlay(dimensions: dim, pullX: pullX, pullY: pullY)
 
@@ -171,8 +170,9 @@ public struct DynamicIslandRootView: View {
                 }
                 .mask(belowNotchMask)
                 .opacity(surfaceVisibility)
+                .animation(isFlush ? IslandPhysics.contentDisappearAnimation : nil, value: isFlush)
                 .allowsHitTesting(false)
-                .transition(.opacity)
+                .transition(.identity)
             }
 
             // 5. Dedicated mathematical #000000 hardware-bezel top cap guaranteeing the physical notch vanishes
@@ -181,9 +181,10 @@ public struct DynamicIslandRootView: View {
                     .fill(Color.black)
                     .frame(height: hardwareTopBandHeight)
                     .allowsHitTesting(false)
+                    .transition(.identity)
             }
         }
-        .frame(width: effectiveWidth, height: effectiveHeight, alignment: .top)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         // 6. Locked-intrinsic-size child content layers mounted in an overlay.
         // Counter-offset keeps the top hardware split-wing header 100% locked to the physical camera notch,
         // while `dragParallax` gives the lower workspace independent cushioned liquid inertia!
@@ -263,13 +264,16 @@ public struct DynamicIslandRootView: View {
                     .transition(.opacity)
             }
         }
-        // Ambient halo + crisp vector contact shadow:
-        // Mounted ONLY behind the silhouette vector (never rasterizing ExpandedIslandView into an offscreen shadow group)
-        // and completely unmounted once settled flush with the notch so zero blur/shadow buffers persist at idle.
-        .background {
-            if shouldMountSurface {
-                ZStack {
-                    if baseHaloOpacity > 0.001 {
+        // The shadow caster must share the shell's identity and bounds. A
+        // newly inserted black shape starts at the full destination size.
+        .background(alignment: .top) {
+            shape
+                .fill(IslandColors.hardwareBlack.opacity(surfaceVisibility))
+                .shadow(color: IslandShadow.contactColor,
+                        radius: isFlush ? 0 : IslandShadow.contactRadius, x: 0,
+                        y: isFlush ? 0 : IslandShadow.contactY)
+                .background {
+                    if shouldMountSurface && baseHaloOpacity > 0.001 {
                         Color.clear
                             .islandAmbientHalo(
                                 colors: store.effectiveGlowColors,
@@ -278,21 +282,10 @@ public struct DynamicIslandRootView: View {
                                 yOffset: isExpanded ? 10 : 5
                             )
                     }
-
-                    shape
-                        .fill(Color.black)
-                        .shadow(
-                            color: IslandShadow.contactColor,
-                            radius: IslandShadow.contactRadius,
-                            x: 0,
-                            y: IslandShadow.contactY
-                        )
-                        .opacity(surfaceVisibility)
                 }
                 .allowsHitTesting(false)
-                .transition(.opacity)
-            }
         }
+        .modifier(IslandRevealBounds(width: effectiveWidth, height: effectiveHeight))
         .environment(\.islandHighlightStart, interaction.highlightStart)
         .task(id: highlight) {
             guard let highlight else {
@@ -408,40 +401,25 @@ public struct DynamicIslandRootView: View {
                 if shouldMountExpanded {
                     let expandedDim = IslandLayout.dimensions(for: .expanded, notch: notch)
                     ExpandedIslandView(store: store, dimensions: expandedDim, dragParallax: dragParallax)
-                        .scaleEffect(isExpanded ? 1.0 : 0.90, anchor: .top)
-                        .opacity(isExpanded ? 1.0 : 0.0)
+                        .opacity(isExpanded ? 1 : 0)
                         .allowsHitTesting(isExpanded)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .scale(scale: 0.90, anchor: .top).combined(with: .opacity)
-                        )
+                        .transition(.identity)
                 }
             }
-            .animation(
-                isExpanded ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
-                value: isExpanded
-            )
+            .animation(isExpanded ? nil : IslandPhysics.contentDisappearAnimation, value: isExpanded)
 
+            // Replace compact controls immediately so two sets of labels never overlap.
             ZStack(alignment: .top) {
                 if shouldMountPeek {
                     let peekDim = IslandLayout.dimensions(for: .peek, notch: notch)
                     PeekIslandView(store: store, dimensions: peekDim)
                         .offset(x: dragParallax.width * 0.22, y: dragParallax.height * 0.18)
-                        .scaleEffect(showsPeek ? 1.0 : 0.92, anchor: .top)
-                        .opacity(showsPeek ? 1.0 : 0.0)
+                        .opacity(showsPeek ? 1 : 0)
                         .allowsHitTesting(showsPeek)
-                        .transition(
-                            reduceMotion
-                                ? .opacity
-                                : .scale(scale: 0.92, anchor: .top).combined(with: .opacity)
-                        )
+                        .transition(.identity)
                 }
             }
-            .animation(
-                showsPeek ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
-                value: showsPeek
-            )
+            .animation(showsPeek || isExpanded ? nil : IslandPhysics.contentDisappearAnimation, value: showsPeek)
 
             ZStack(alignment: .top) {
                 if shouldMountCollapsed {
@@ -456,7 +434,7 @@ public struct DynamicIslandRootView: View {
                 }
             }
             .animation(
-                activeCollapsed ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
+                activeCollapsed ? IslandPhysics.contentAppearAnimation : nil,
                 value: activeCollapsed
             )
 
@@ -956,5 +934,23 @@ private struct ConditionalHoverModifier: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// Give every layer the actual size of this animation frame. This also keeps
+/// newly mounted content pinned to the top edge on the first expansion.
+private struct IslandRevealBounds: ViewModifier, Animatable {
+    var width: CGFloat
+    var height: CGFloat
+
+    var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(width, height) }
+        set { width = newValue.first; height = newValue.second }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.islandRevealSize, CGSize(width: width, height: height))
+            .frame(width: width, height: height, alignment: .top)
     }
 }

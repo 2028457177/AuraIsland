@@ -100,6 +100,7 @@ public struct ExpandedIslandView: View {
             )
             .animation(IslandPhysics.tabSwitchSpring, value: store.activeTab)
             .animation(IslandPhysics.tabSwitchSpring, value: store.isThemePickerOpen)
+            .modifier(WorkspaceReveal(target: dimensions.size, drag: dragParallax))
         }
         .frame(width: dimensions.width, height: dimensions.height, alignment: .top)
     }
@@ -472,6 +473,7 @@ public struct ExpandedIslandView: View {
         }
         .padding(dimensions.contentPadding)
         .frame(width: dimensions.width, height: dimensions.height)
+        .modifier(WorkspaceReveal(target: dimensions.size, drag: dragParallax))
         .animation(IslandPhysics.tabSwitchSpring, value: store.isThemePickerOpen)
     }
 
@@ -534,5 +536,33 @@ private struct ThemeSwatch: View, Equatable {
             .frame(width: diameter, height: diameter)
             .shadow(color: theme.primaryAccent.opacity(isSelected ? 0.50 : 0.22), radius: 3)
             .accessibilityHidden(true)
+    }
+}
+
+private enum IslandRevealSizeKey: EnvironmentKey {
+    static let defaultValue: CGSize? = nil
+}
+
+extension EnvironmentValues {
+    var islandRevealSize: CGSize? {
+        get { self[IslandRevealSizeKey.self] }
+        set { self[IslandRevealSizeKey.self] = newValue }
+    }
+}
+
+/// Fit the workspace to the opening without reflowing its text or disturbing
+/// the fixed camera gap. A drag keeps its independent elastic transform.
+private struct WorkspaceReveal: ViewModifier {
+    @Environment(\.islandRevealSize) private var size
+    let target: CGSize
+    let drag: CGSize
+
+    func body(content: Content) -> some View {
+        let bounds = drag == .zero ? (size ?? target) : target
+        let scale = min(1, bounds.width / target.width)
+        content
+            .scaleEffect(scale)
+            .offset(y: min(0, (bounds.height - target.height) / 2))
+            .clipped()
     }
 }
