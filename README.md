@@ -63,7 +63,7 @@
 
 ### 刘海定位与播放波形
 
-- 多屏时优先使用有物理刘海的屏幕。切换桌面时，灵动岛通过动态加载的 SkyLight 私有接口固定在独立浮层中。接口不可用时会回退到 AppKit 的跨桌面窗口，此时切换动画中可能短暂跟随桌面移动。
+- 多屏时优先使用有物理刘海的屏幕。切换桌面时，灵动岛通过动态加载的 SkyLight 私有接口固定在独立浮层中不随桌面滑动（不可用时自动回退至 AppKit 跨桌面浮窗），并在拖入文件时自动启用用户空间透明接收层以确保暂存台与隔空投送稳定接管系统拖放。
 - 在 macOS 14.2 及以上版本，首次播放时请允许系统音频采集。波形仅分析当前播放器的输出，音频不落盘、不上传。暂停、切到其他功能页或开启「减少动态效果」时停止分析。没有权限时波形静止。
 - 收起时的七根波形柱同时响应人声和伴奏。按频段分别跟踪近期峰值，让轻声段落也有明显起伏，静音时回落。
 
@@ -153,8 +153,8 @@ AuraIsland/
 └── Sources/DynamicIsland/
     ├── App/DynamicIslandApp.swift         # Entrypoint, menu bar delegate, sleep/lock lifecycle, snapshot CLI
     ├── Design/                            # 6-Theme DesignTokens & Animatable NotchShape
-    ├── Backend/                           # WindowController, MediaMonitor, AudioSpectrumEngine, PlaybackMeter,
-    │                                      # SystemMetricsService, SystemControlService, ShelfStore, TodoStore, IslandOverlaySpace
+    ├── Backend/                           # WindowController, IslandOverlaySpace, FileDropOverlay, MediaMonitor,
+    │                                      # AudioSpectrumEngine, PlaybackMeter, SystemMetricsService, SystemControlService, ShelfStore, TodoStore
     ├── Motion/                            # IslandStateStore, IslandPhysics, PlaybackSpectrum, TabSwipe, AmbientGlow
     └── Views/                             # Persistent root shell, Peek/Expanded/Collapsed views, tabs & coastal scenes
 ```

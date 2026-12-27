@@ -275,7 +275,9 @@ public final class IslandWindowController {
     private var dragWakeMonitor: Any?
     private var screenObserver: NSObjectProtocol?
     private var overlay: IslandOverlaySpace?
+    private let fileDropOverlay = FileDropOverlay()
     private var spaceObserver: NSObjectProtocol?
+    private var dragFinishTask: Task<Void, Never>?
     private var lastTrackedHoverInside: Bool = false
     private var isLocalDragActive: Bool = false
     private var didObserveGlobalDrag: Bool = false
@@ -335,6 +337,7 @@ public final class IslandWindowController {
             )
         }
         positionPanelOnActiveScreen()
+        wireFileDropOverlay()
         bindStoreGeometry()
         installEventMonitors()
         installDisplayObservers()
@@ -343,6 +346,7 @@ public final class IslandWindowController {
     }
 
     deinit {
+        dragFinishTask?.cancel()
         if let globalClickMonitor {
             NSEvent.removeMonitor(globalClickMonitor)
         }
@@ -379,6 +383,9 @@ public final class IslandWindowController {
     }
 
     public func hide() {
+        dragFinishTask?.cancel()
+        dragFinishTask = nil
+        fileDropOverlay.hide()
         panel.ignoresMouseEvents = true
         panel.orderOut(nil)
         overlay = nil
@@ -396,6 +403,8 @@ public final class IslandWindowController {
     }
 
     public func teardown() {
+        dragFinishTask?.cancel()
+        dragFinishTask = nil
         panel.ignoresMouseEvents = true
         hotKeyRegistrar?.unregister()
         hotKeyRegistrar = nil
@@ -564,6 +573,50 @@ public final class IslandWindowController {
         return IslandLayout.dimensions(for: style, notch: resolvedMetrics).size
     }
 
+    private func wireFileDropOverlay() {
+        fileDropOverlay.onZoneChanged = { [weak self] zone in
+            guard let self, self.store.activeDropZone != zone else { return }
+            withAnimation(IslandPhysics.microSpring) {
+                self.store.activeDropZone = zone
+            }
+        }
+        fileDropOverlay.onDropFiles = { [weak self] urls, zone in
+            guard let self else { return false }
+            self.dragFinishTask?.cancel()
+            self.dragFinishTask = nil
+            self.didObserveGlobalDrag = false
+            self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
+            self.lastDragPasteboardChangeCount = nil
+            self.lastDragContainsFiles = false
+            self.fileDropOverlay.hide()
+
+            let accepted: Bool
+            switch zone {
+            case .dragBannerShelf, .expandedShelf:
+                accepted = self.store.handleFileDrop(urls: urls)
+                if accepted && self.store.mode == .expanded {
+                    self.store.selectTab(.shelf)
+                }
+            case .dragBannerAirDrop, .expandedAirDrop:
+                accepted = self.store.handleAirDropFiles(urls: urls)
+            }
+            self.updateMousePassthrough()
+            return accepted
+        }
+    }
+
+    private func syncFileDropOverlay(isDragging: Bool, mode: IslandMode, metrics: HardwareNotchMetrics) {
+        guard isDragging, panel.isVisible else {
+            fileDropOverlay.hide()
+            return
+        }
+        fileDropOverlay.show(
+            panelFrame: cachedPanelFrame,
+            notch: metrics,
+            isExpanded: mode == .expanded
+        )
+    }
+
     private func bindStoreGeometry() {
         store.$mode
             .combineLatest(store.$transientHUD, store.$isDraggingFile, store.$notchMetrics)
@@ -585,6 +638,7 @@ public final class IslandWindowController {
                     self.hostingView.interactiveSize = nextInteractiveSize
                 }
                 self.syncCachedGeometry()
+                self.syncFileDropOverlay(isDragging: isDragging, mode: mode, metrics: metrics)
                 self.updateMousePassthrough()
             }
             .store(in: &cancellables)
@@ -793,24 +847,42 @@ public final class IslandWindowController {
             lastDragPasteboardChangeCount = nil
             lastDragContainsFiles = false
             if wasDraggingFile {
-                store.handleFileDragChanged(false)
+                // Keep the drop target alive briefly after mouse-up so macOS CoreDrag's
+                // asynchronous `performDragOperation` IPC can land before the tray retracts.
+                dragFinishTask?.cancel()
+                dragFinishTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(nanoseconds: 180_000_000)
+                    guard !Task.isCancelled, let self else { return }
+                    self.dragFinishTask = nil
+                    if self.store.isDraggingFile {
+                        self.store.handleFileDragChanged(false)
+                    }
+                    self.updateMousePassthrough()
+                }
+                return
             }
         }
         updateMousePassthrough()
     }
 
     private func handleGlobalDragEvent() {
+        guard !isLocalDragActive else { return }
+        dragFinishTask?.cancel()
+        dragFinishTask = nil
         didObserveGlobalDrag = true
         let mouse = NSEvent.mouseLocation
         // Reject both horizontal and vertical misses before any pasteboard IPC.
         let wakeWidth = max(510, store.notchMetrics.cameraSafeWidth + 305)
         let wakeHeight = max(148, store.notchMetrics.height + 114)
-        let wakeZone = NSRect(
+        var wakeZone = NSRect(
             x: cachedPanelFrame.midX - wakeWidth * 0.5,
             y: cachedPanelFrame.maxY - wakeHeight,
             width: wakeWidth,
             height: wakeHeight + 4
         )
+        if store.mode == .expanded {
+            wakeZone = wakeZone.union(cachedStrictVisibleRect.insetBy(dx: -20, dy: -20))
+        }
         guard wakeZone.contains(mouse) else {
             if store.isDraggingFile {
                 store.handleFileDragChanged(false)

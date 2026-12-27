@@ -503,18 +503,21 @@ public struct DynamicIslandRootView: View {
     }
 
     private func dragHoverBanner(dimensions dim: IslandDimensions) -> some View {
-        HStack(spacing: 10) {
+        let dropEnabled = !store.isSnapshotMode && (showsDragBanner || interaction.keepDragMounted)
+        let stashTargeted = interaction.isStashZoneTargeted || store.activeDropZone == .dragBannerShelf
+        let airDropTargeted = interaction.isAirDropZoneTargeted || store.activeDropZone == .dragBannerAirDrop
+        return HStack(spacing: 10) {
             dualDropTargetCard(
-                title: interaction.isStashZoneTargeted ? "松手存入暂存台" : "暂存台",
+                title: stashTargeted ? "松手存入暂存台" : "暂存台",
                 subtitle: "随时拖出或 ⌘V 复制",
-                symbol: interaction.isStashZoneTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill",
-                isTargeted: interaction.isStashZoneTargeted,
+                symbol: stashTargeted ? "arrow.down.doc.fill" : "tray.and.arrow.down.fill",
+                isTargeted: stashTargeted,
                 accent: theme.primaryAccent,
                 highlightAccent: theme.secondaryAccent
             )
             .modifier(
                 ConditionalFileDropModifier(
-                    isEnabled: !store.isSnapshotMode && showsDragBanner,
+                    isEnabled: dropEnabled,
                     isTargeted: $interaction.isStashZoneTargeted,
                     onDropProviders: { providers in
                         handleDroppedProviders(providers, destination: .shelf)
@@ -523,16 +526,16 @@ public struct DynamicIslandRootView: View {
             )
 
             dualDropTargetCard(
-                title: interaction.isAirDropZoneTargeted ? "松手立即隔空投送" : "隔空投送",
+                title: airDropTargeted ? "松手立即隔空投送" : "隔空投送",
                 subtitle: "直接发送至附近设备",
                 symbol: "dot.radiowaves.left.and.right",
-                isTargeted: interaction.isAirDropZoneTargeted,
+                isTargeted: airDropTargeted,
                 accent: theme.secondaryAccent,
                 highlightAccent: theme.tertiaryAccent
             )
             .modifier(
                 ConditionalFileDropModifier(
-                    isEnabled: !store.isSnapshotMode && showsDragBanner,
+                    isEnabled: dropEnabled,
                     isTargeted: $interaction.isAirDropZoneTargeted,
                     onDropProviders: { providers in
                         handleDroppedProviders(providers, destination: .airDrop)

@@ -14,7 +14,8 @@ AuraIsland 是一款纯原生 **SwiftUI + AppKit** macOS 14+ 刘海屏灵动岛�
 | **Design** | `DesignTokens.swift` | 6 套主题 `IslandTheme`、尺寸矩阵 `IslandLayout`、共享视觉修饰符与 `PrecisionDialTicks` |
 | | `NotchShape.swift` | `NotchIslandShape`（可动画实体壳）、`NotchIslandRimShape`（无顶边开口描边）、`SquircleCardShape`、`CapsulePillShape` |
 | **Backend** | `WindowController.swift` | `AuraIslandPanel`（无边框非激活浮窗）、WindowServer 点击穿透、全局热键 `⌥+Space`、悬停/拖拽事件监控与缓存几何 |
-| | `IslandOverlaySpace.swift` | SkyLight 独立浮层空间隔离层（动态 `dlopen`，不可用时自动回退至普通 AppKit 跨桌面窗口） |
+| | `IslandOverlaySpace.swift` | SkyLight 独立浮层空间隔离层（切换桌面时灵动岛固定不动；动态 `dlopen`，不可用时自动回退） |
+| | `FileDropOverlay.swift` | 用户空间透明拖放接收窗（仅在外部文件拖入时临时置顶接管 CoreDrag，平息时隐藏，兼顾切桌面不动与系统级文件拖放） |
 | | `MediaMonitor.swift` | Apple Music / Spotify 实时同步（`DistributedNotificationCenter` 推送 + 低频 AppleScript 兜底）、封面降采样 LRU 缓存 |
 | | `AudioSpectrumEngine.swift` | CoreAudio ProcessTap（macOS 14.2+）单实例音频采集与主线程帧合并分发 |
 | | `PlaybackMeter.swift` | Accelerate `vDSP.FFT` 17 频段立体声能量与自适应峰值追踪 |
@@ -74,7 +75,8 @@ AuraIsland 是一款纯原生 **SwiftUI + AppKit** macOS 14+ 刘海屏灵动岛�
 
 ### 3.4 视觉与隐私边界
 - 所有视觉细节（纯黑 `#000000` 顶部融接、`cameraSafeWidth` 死区、6 套主题联动、简体中文文案、`.monospacedDigit()`）必须严格遵守 [DESIGN.md](DESIGN.md)。
-- 私有 API（SkyLight）严格隔离在 `IslandOverlaySpace.swift`，必须可降级回退。
+- **SkyLight 浮层空间与 CoreDrag 拖放的双窗协同**：主面板 `AuraIslandPanel` 置于 `IslandOverlaySpace` 以保证切换桌面时不随桌面滑动，但 macOS CoreDrag 不会命中私有空间窗口；因此文件拖入接收由位于普通用户空间的透明 `FileDropOverlay` 在 `isDraggingFile == true` 时临时接管（静置时 `orderOut`，零滑动、零闪烁），并将高亮区域同步到 `store.activeDropZone`。
+- **文件拖放松手宽限窗口**：全局 `leftMouseUp` 触发 `finishDrag()` 时须保留短暂宽限期（如 `180ms`）再关闭 `isDraggingFile` 与 `FileDropOverlay`，避免早于 CoreDrag 异步 `performDragOperation` 投递而丢弃文件。
 - 音频采集仅在内存中实时分析，**严禁落盘、缓存原始音频或发起非专辑封面之外的网络请求**。
 
 ---

@@ -129,6 +129,8 @@ enum ShelfDropLoader {
                     url = directURL
                 } else if let nsURL = item as? NSURL {
                     url = nsURL as URL
+                } else if let string = item as? String {
+                    url = URL(string: string)
                 }
                 if let validURL = url, validURL.isFileURL {
                     lock.lock()

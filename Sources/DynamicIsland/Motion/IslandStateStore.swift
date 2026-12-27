@@ -91,6 +91,13 @@ public enum IslandMode: String, Sendable, Equatable, CaseIterable {
     case expanded
 }
 
+public enum IslandDropZone: Equatable, Sendable {
+    case dragBannerShelf
+    case dragBannerAirDrop
+    case expandedAirDrop
+    case expandedShelf
+}
+
 public enum IslandTab: String, CaseIterable, Identifiable, Sendable, Equatable {
     case media
     case todo
@@ -231,9 +238,15 @@ public final class IslandStateStore: ObservableObject {
     @Published public var isPinned: Bool = false
     @Published public var isDraggingFile: Bool = false {
         didSet {
-            if isDraggingFile != oldValue { updateProgressVisibility() }
+            if isDraggingFile != oldValue {
+                if !isDraggingFile && activeDropZone != nil {
+                    activeDropZone = nil
+                }
+                updateProgressVisibility()
+            }
         }
     }
+    @Published public var activeDropZone: IslandDropZone? = nil
     @Published public var isEditingTodo: Bool = false
     @Published public var isThemePickerOpen: Bool = false
     @Published public var currentTheme: IslandTheme {
@@ -606,6 +619,7 @@ public final class IslandStateStore: ObservableObject {
     public func handleFileDrop(urls: [URL]) -> Bool {
         let wasCollapsed = (mode == .collapsed)
         let added = shelf.addFiles(urls: urls)
+        activeDropZone = nil
         withAnimation(IslandPhysics.collapseSpring) {
             isDraggingFile = false
         }
@@ -664,6 +678,7 @@ public final class IslandStateStore: ObservableObject {
         // Prevent the island from auto-expanding when the user moves their pointer away
         // from the notch/notification toward the native macOS AirDrop sheet.
         suppressHoverUntilReentry(cooldown: 1.0)
+        activeDropZone = nil
         withAnimation(IslandPhysics.collapseSpring) {
             isDraggingFile = false
             if mode != .collapsed && !isPinned {

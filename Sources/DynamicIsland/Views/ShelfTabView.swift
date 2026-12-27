@@ -47,7 +47,7 @@ public struct ShelfTabView: View {
     private var airDropHeroZone: some View {
         let radius = IslandRadius.dropZone * theme.cardRadiusScale
         let shape = SquircleCardShape(cornerRadius: radius)
-        let targeted = uiState.isAirDropTargeted
+        let targeted = uiState.isAirDropTargeted || store.activeDropZone == .expandedAirDrop
         let highlighted = targeted || uiState.isAirDropHovered
         let batchCount = activeBatchItems.count
 
@@ -179,7 +179,7 @@ public struct ShelfTabView: View {
     }
 
     private func airDropSubtitle(batchCount: Int) -> String {
-        if uiState.isAirDropTargeted {
+        if uiState.isAirDropTargeted || store.activeDropZone == .expandedAirDrop {
             return "支持一次拖入多文件"
         }
         if batchCount > 0 {
@@ -194,7 +194,7 @@ public struct ShelfTabView: View {
         let maxVisible = store.isThemePickerOpen ? 2 : 3
         let rowHeight: CGFloat = store.isThemePickerOpen ? (isNotched ? 48 : 39) : (isNotched ? 53 : 38)
         let rowSpacing: CGFloat = 3
-        let isDropActive = uiState.isShelfDropTargeted
+        let isDropActive = uiState.isShelfDropTargeted || store.activeDropZone == .expandedShelf
         let trayShape = SquircleCardShape(cornerRadius: IslandRadius.dropZone * theme.cardRadiusScale)
 
         return ZStack {
