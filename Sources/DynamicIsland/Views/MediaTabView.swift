@@ -82,8 +82,7 @@ public struct MediaTabView: View {
         .padding(.leading, isNotched ? 16 : 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .background {
-            InteractiveCoast(theme: theme, isDay: isDay,
-                             active: !store.isSnapshotMode && store.mode == .expanded && store.isHovering)
+            InteractiveCoast(theme: theme, isDay: isDay, isSnapshot: store.isSnapshotMode)
                 .padding(.horizontal, -18)
                 .padding(.bottom, -16)
                 .padding(.top, -8)
@@ -141,7 +140,6 @@ public struct MediaTabView: View {
                             style: .expanded,
                             bpm: track.bpmHint,
                             seed: track.palette.seed,
-                            isPausedTimeline: store.isSnapshotMode || store.mode != .expanded,
                             staticPhase: store.isSnapshotMode ? 1.85 : nil,
                             usesSegmentedBars: theme.usesSegmentedBars
                         )

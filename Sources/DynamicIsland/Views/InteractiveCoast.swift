@@ -1,16 +1,16 @@
 import SwiftUI
 
-/// Renders the static coastal backdrop once per `(theme, isDay, size)` and only runs
-/// a lightweight `TimelineView` for moving elements while visible and hovered.
+/// Keep the timeline mounted through hover exit and the closing transition.
+/// The root releases the expanded page once the collapse has settled.
 struct InteractiveCoast: View {
     let theme: IslandTheme
     let isDay: Bool
-    let active: Bool
+    let isSnapshot: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var input = CoastInput()
 
     var body: some View {
-        if reduceMotion || !active {
+        if reduceMotion || isSnapshot {
             CoastalScene(theme: theme, isDay: isDay)
                 .equatable()
                 .allowsHitTesting(false)
@@ -42,7 +42,7 @@ struct InteractiveCoast: View {
                 .mask { CoastalScene.edgeMask }
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
-                    guard active, !isDay else { return }
+                    guard !isDay else { return }
                     let now = Date.timeIntervalSinceReferenceDate
                     if case .active(let point) = phase, point.x >= proxy.size.width * 0.5 {
                         let y = point.y / max(1, proxy.size.height)
@@ -52,7 +52,7 @@ struct InteractiveCoast: View {
                     }
                 }
                 .onTapGesture(coordinateSpace: .local) { point in
-                    guard active, point.x > proxy.size.width * 0.5 else { return }
+                    guard point.x > proxy.size.width * 0.5 else { return }
                     input.tappedAt = Date()
                 }
                 .onDisappear { input.reset() }
