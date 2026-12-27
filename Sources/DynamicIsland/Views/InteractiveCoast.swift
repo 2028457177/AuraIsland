@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The launcher remains mounted behind the collapsed notch. Only schedule
-/// frames while its page is visible, with the pointer over the island.
+/// Renders the static coastal backdrop once per `(theme, isDay, size)` and only runs
+/// a lightweight `TimelineView` for moving elements while visible and hovered.
 struct InteractiveCoast: View {
     let theme: IslandTheme
     let isDay: Bool
@@ -12,15 +12,34 @@ struct InteractiveCoast: View {
     var body: some View {
         if reduceMotion || !active {
             CoastalScene(theme: theme, isDay: isDay)
+                .equatable()
                 .allowsHitTesting(false)
         } else {
             GeometryReader { proxy in
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { tick in
-                    let time = tick.date.timeIntervalSinceReferenceDate
-                    CoastalScene(theme: theme, isDay: isDay,
-                                 time: time, beamSlope: input.slope(at: time),
-                                 pulseAge: tick.date.timeIntervalSince(input.tappedAt))
+                ZStack {
+                    StaticCoastalBackdrop(theme: theme, isDay: isDay)
+                        .equatable()
+                        .drawingGroup()
+
+                    TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { tick in
+                        let time = tick.date.timeIntervalSinceReferenceDate
+                        ZStack {
+                            DynamicCoastalOverlay(
+                                theme: theme,
+                                isDay: isDay,
+                                time: time,
+                                beamSlope: input.slope(at: time),
+                                pulseAge: tick.date.timeIntervalSince(input.tappedAt)
+                            )
+                            StaticCoastalForeground(theme: theme, isDay: isDay)
+                                .equatable()
+                            if !isDay {
+                                CoastalLanternGlowOverlay(time: time)
+                            }
+                        }
+                    }
                 }
+                .mask { CoastalScene.edgeMask }
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in
                     guard active, !isDay else { return }

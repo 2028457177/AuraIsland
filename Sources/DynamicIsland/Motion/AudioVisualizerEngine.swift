@@ -116,7 +116,7 @@ public enum AudioVisualizerMath {
     }
 }
 
-// MARK: - 60-120fps SwiftUI Audio Visualizer View
+// MARK: - Audio Visualizer View
 
 public struct AudioVisualizerView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -156,9 +156,9 @@ public struct AudioVisualizerView: View {
             // Zero-idle-burn: never spin a TimelineView when paused/silent.
             barsBody(at: 0)
         } else {
-            TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
-                barsBody(at: context.date.timeIntervalSinceReferenceDate)
-            }
+            PlaybackSpectrum(style: style, colors: colors, bpm: bpm, seed: seed, segmented: usesSegmentedBars)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 

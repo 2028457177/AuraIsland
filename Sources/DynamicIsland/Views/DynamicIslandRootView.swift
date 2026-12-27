@@ -31,6 +31,9 @@ public struct DynamicIslandRootView: View {
     private var showsPeek: Bool { store.mode == .peek && !showsDragBanner }
     private var showsCollapsed: Bool { store.mode == .collapsed && !showsDragBanner && !showsNotchHUD }
     private var isSilentNotchIdle: Bool { showsCollapsed && store.notchMetrics.hasNotch && !store.hasCollapsedActivity }
+    private var showActiveCollapsed: Bool { showsCollapsed && !isSilentNotchIdle }
+    private var isHorizontalNotchHUD: Bool { showsNotchHUD && store.notchMetrics.hasNotch }
+    private var isFlushNotchBar: Bool { showsCollapsed || isHorizontalNotchHUD }
 
     public var body: some View {
         let islandStack = islandBody
@@ -42,14 +45,8 @@ public struct DynamicIslandRootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-        if usePanelCanvasFrame {
-            let canvasW = max(IslandLayout.panelCanvasSize.width, IslandWindowController.minimumNotchCanvasSize.width)
-            let canvasH = max(IslandLayout.panelCanvasSize.height, IslandWindowController.minimumNotchCanvasSize.height)
-            islandStack
-                .frame(width: canvasW, height: canvasH, alignment: .top)
-        } else {
-            islandStack
-        }
+        // The hosting panel provides the available size and shrinks after collapse.
+        islandStack
     }
 
     private var islandBody: some View {
@@ -94,19 +91,26 @@ public struct DynamicIslandRootView: View {
             liquidSkewX: liquidSkewX
         )
 
-        let isHorizontalNotchHUD = showsNotchHUD && store.notchMetrics.hasNotch
-        let isFlushNotchBar = showsCollapsed || isHorizontalNotchHUD
+        let isFlush = isFlushNotchBar
+        // A resting pointer should not leave two full-width render loops running.
+        let highlight = !reduceMotion && !store.isSnapshotMode && !isFlush
+            ? HighlightTrigger(mode: store.mode, tab: store.activeTab,
+                               hovered: store.isHovering, dragging: store.isDraggingFile) : nil
+        let animateSurface = highlight != nil && interaction.highlightStart != nil
+        let shouldMountSurface = !isFlush || (!store.isSnapshotMode && interaction.keepSurfaceMounted)
+        let surfaceVisibility: Double = isFlush ? 0.0 : 1.0
 
-        let activeSurfaceOpacity: Double = isFlushNotchBar ? 0.0 : 1.0
-        let collapsedRimOpacity: Double = ((showsCollapsed && !isSilentNotchIdle) || isHorizontalNotchHUD) ? 0.72 : 0.0
-        let activeRimOpacity: Double = isFlushNotchBar ? 0.0 : (store.isHovering || isExpanded ? 0.96 : 0.76)
-        let auroraOpacity: Double = isFlushNotchBar
-            ? 0.0
-            : ((store.isDraggingFile ? 0.75 : (isExpanded ? 0.44 : (store.isHovering ? 0.48 : 0.30))) * theme.auroraOpacityScale)
-        let shimmerOpacity: Double = isFlushNotchBar ? 0.0 : ((isExpanded ? 0.036 : 0.048) * theme.shimmerOpacityScale)
-        let haloOpacity: Double = isFlushNotchBar
-            ? 0.0
-            : ((isExpanded ? 0.20 : (store.isDraggingFile ? 0.26 : 0.12)) * theme.haloOpacityScale)
+        let hasCollapsedRim = showActiveCollapsed || isHorizontalNotchHUD
+        let shouldMountCollapsedRim = hasCollapsedRim
+            || (!store.isSnapshotMode && (interaction.keepCollapsedMounted || (interaction.keepHUDMounted && store.notchMetrics.hasNotch)))
+        let collapsedRimOpacity: Double = hasCollapsedRim ? 0.72 : 0.0
+
+        let baseActiveRimOpacity: Double = store.isHovering || isExpanded ? 0.96 : 0.76
+        let activeRimOpacity: Double = baseActiveRimOpacity * surfaceVisibility
+        let baseAuroraOpacity: Double = (store.isDraggingFile ? 0.75 : (isExpanded ? 0.44 : (store.isHovering ? 0.48 : 0.30))) * theme.auroraOpacityScale
+        let baseShimmerOpacity: Double = (isExpanded ? 0.036 : 0.048) * theme.shimmerOpacityScale
+        let baseHaloOpacity: Double = (isExpanded ? 0.20 : (store.isDraggingFile ? 0.26 : 0.12)) * theme.haloOpacityScale
+        let haloOpacity: Double = baseHaloOpacity * surfaceVisibility
 
         // Exact pure #000000 hardware top band height so ZERO shimmer, gradient, or rose bloom ever leaks
         // into the physical MacBook Air M5 notch zone above the workspace deck.
@@ -130,49 +134,49 @@ public struct DynamicIslandRootView: View {
             shape
                 .fill(IslandColors.hardwareBlack)
 
-            // 2. Permanent theme-tuned obsidian/material depth layer (strictly masked below hardware top band)
-            shape
-                .fill(theme.bodyGradient)
-                .mask(belowNotchMask)
-                .opacity(activeSurfaceOpacity)
+            // 2-4. Active theme depth, atmosphere, caustic bounce, and specular shimmer:
+            // Combined under ONE belowNotchMask, smoothly faded during the 0.38s collapse settle window,
+            // and completely unmounted once settled flush with the notch (zero idle GPU buffers).
+            if shouldMountSurface {
+                ZStack(alignment: .top) {
+                    shape
+                        .fill(theme.bodyGradient)
 
-            // 3. Permanent theme-tuned internal light pool + subtle bottom optical caustic bounce
-            internalAtmosphereOverlay(dimensions: dim, pullX: pullX, pullY: pullY)
-                .mask(belowNotchMask)
-                .opacity(activeSurfaceOpacity)
-                .clipShape(shape)
+                    internalAtmosphereOverlay(dimensions: dim, pullX: pullX, pullY: pullY)
 
-            // 3b. Razor-tight bottom-edge optical caustic bounce (subtle blown-glass depth without fogging the floor)
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .clear, location: 0.89),
-                    .init(color: theme.bottomCausticColor.opacity(0.45), location: 0.965),
-                    .init(color: theme.bottomCausticColor.opacity(0.80), location: 1.0)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .mask(belowNotchMask)
-            .opacity(activeSurfaceOpacity * (isExpanded ? 0.80 : 0.40))
-            .clipShape(shape)
-            .allowsHitTesting(false)
+                    // Razor-tight bottom-edge optical caustic bounce (subtle blown-glass depth without fogging the floor)
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: 0.89),
+                            .init(color: theme.bottomCausticColor.opacity(0.45), location: 0.965),
+                            .init(color: theme.bottomCausticColor.opacity(0.80), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .opacity(isExpanded ? 0.80 : 0.40)
+                    .allowsHitTesting(false)
 
-            // 4. Permanent champagne-rose specular shimmer (strictly masked below hardware top band)
-            Color.clear
-                .islandSpecularShimmer(
-                    isActive: !reduceMotion && !store.isSnapshotMode && !showsCollapsed && (isExpanded || store.isHovering || store.isDraggingFile),
-                    tint: theme.tertiaryAccent,
-                    opacity: shimmerOpacity,
-                    duration: 6.4,
-                    staticProgress: store.isSnapshotMode ? (showsCollapsed ? nil : 0.36) : nil
-                )
+                    if baseShimmerOpacity > 0.001 {
+                        Color.clear
+                            .islandSpecularShimmer(
+                                isActive: animateSurface,
+                                tint: theme.tertiaryAccent,
+                                opacity: baseShimmerOpacity,
+                                duration: IslandHighlight.duration,
+                                staticProgress: store.isSnapshotMode ? (showsCollapsed ? nil : 0.36) : nil
+                            )
+                    }
+                }
                 .mask(belowNotchMask)
-                .opacity(activeSurfaceOpacity)
-                .clipShape(shape)
+                .opacity(surfaceVisibility)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
 
             // 5. Dedicated mathematical #000000 hardware-bezel top cap guaranteeing the physical notch vanishes
-            if hardwareTopBandHeight > 0 {
+            if hardwareTopBandHeight > 0 && shouldMountSurface {
                 Rectangle()
                     .fill(Color.black)
                     .frame(height: hardwareTopBandHeight)
@@ -203,66 +207,105 @@ public struct DynamicIslandRootView: View {
             }
         }
         .clipShape(shape)
-        // Permanent open specular rim for Peek / Expanded / HUD states
+        // Open specular rim for Peek / Expanded / non-notched HUD states (unmounted once settled flush with notch)
         .overlay {
-            rimShape
-                .stroke(
-                    theme.specularBorderGradient,
-                    style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
-                )
-                .opacity(activeRimOpacity)
-                .allowsHitTesting(false)
-        }
-        // Permanent subtle bottom-wing sheen for active collapsed state
-        .overlay {
-            rimShape
-                .stroke(
-                    theme.collapsedRimGradient,
-                    style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
-                )
-                .opacity(collapsedRimOpacity)
-                .allowsHitTesting(false)
-        }
-        // Permanent rotating rose aurora rim (zero-idle-burn when hidden; top bezel masked cleanly)
-        .overlay {
-            Color.clear
-                .islandAuroraBorder(
-                    shape: rimShape,
-                    colors: store.effectiveGlowColors,
-                    lineWidth: store.isDraggingFile ? 1.15 : 0.85,
-                    opacity: auroraOpacity,
-                    speed: store.isDraggingFile ? 42 : 20,
-                    isActive: !reduceMotion && !store.isSnapshotMode && !showsCollapsed,
-                    staticAngleDegrees: store.isSnapshotMode ? 42 : nil
-                )
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: dim.hasHardwareNotch ? 0.12 : 0.04),
-                            .init(color: .white, location: dim.hasHardwareNotch ? 0.34 : 0.20),
-                            .init(color: .white, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
+            if shouldMountSurface && baseActiveRimOpacity > 0.001 {
+                rimShape
+                    .stroke(
+                        theme.specularBorderGradient,
+                        style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
                     )
-                )
-                .allowsHitTesting(false)
+                    .opacity(activeRimOpacity)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
         }
-        // Permanent Midnight Rose ambient halo + crisp contact shadow
-        // Strictly zero shadow/halo when flush with the notch (collapsed or horizontal notch HUD); full lush floating depth when expanded.
-        .islandAmbientHalo(
-            colors: store.effectiveGlowColors,
-            radius: isExpanded ? 26 : 16,
-            opacity: haloOpacity,
-            yOffset: isExpanded ? 10 : 5
-        )
-        .shadow(
-            color: IslandShadow.contactColor.opacity(isFlushNotchBar ? 0.0 : 1.0),
-            radius: isFlushNotchBar ? 0 : IslandShadow.contactRadius,
-            x: 0,
-            y: isFlushNotchBar ? 0 : IslandShadow.contactY
-        )
+        // Subtle bottom-wing sheen for active collapsed state (unmounted when settled silent idle)
+        .overlay {
+            if shouldMountCollapsedRim {
+                rimShape
+                    .stroke(
+                        theme.collapsedRimGradient,
+                        style: StrokeStyle(lineWidth: IslandStroke.rimWidth, lineCap: .round, lineJoin: .round)
+                    )
+                    .opacity(collapsedRimOpacity)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        // Rotating aurora rim (fades during collapse and unmounts completely at idle so zero masked GPU buffer persists)
+        .overlay {
+            if shouldMountSurface && baseAuroraOpacity > 0.001 {
+                Color.clear
+                    .islandAuroraBorder(
+                        shape: rimShape,
+                        colors: store.effectiveGlowColors,
+                        lineWidth: store.isDraggingFile ? 1.15 : 0.85,
+                        opacity: baseAuroraOpacity,
+                        speed: store.isDraggingFile ? 42 : 20,
+                        isActive: animateSurface,
+                        staticAngleDegrees: store.isSnapshotMode ? 42 : nil
+                    )
+                    .mask(
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .clear, location: dim.hasHardwareNotch ? 0.12 : 0.04),
+                                .init(color: .white, location: dim.hasHardwareNotch ? 0.34 : 0.20),
+                                .init(color: .white, location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .opacity(surfaceVisibility)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+            }
+        }
+        // Ambient halo + crisp vector contact shadow:
+        // Mounted ONLY behind the silhouette vector (never rasterizing ExpandedIslandView into an offscreen shadow group)
+        // and completely unmounted once settled flush with the notch so zero blur/shadow buffers persist at idle.
+        .background {
+            if shouldMountSurface {
+                ZStack {
+                    if baseHaloOpacity > 0.001 {
+                        Color.clear
+                            .islandAmbientHalo(
+                                colors: store.effectiveGlowColors,
+                                radius: isExpanded ? 26 : 16,
+                                opacity: haloOpacity,
+                                yOffset: isExpanded ? 10 : 5
+                            )
+                    }
+
+                    shape
+                        .fill(Color.black)
+                        .shadow(
+                            color: IslandShadow.contactColor,
+                            radius: IslandShadow.contactRadius,
+                            x: 0,
+                            y: IslandShadow.contactY
+                        )
+                        .opacity(surfaceVisibility)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
+            }
+        }
+        .environment(\.islandHighlightStart, interaction.highlightStart)
+        .task(id: highlight) {
+            guard let highlight else {
+                if interaction.highlightStart != nil { interaction.highlightStart = nil }
+                return
+            }
+            if highlight.hovered || highlight.dragging {
+                interaction.highlightStart = Date()
+                try? await Task.sleep(for: .seconds(IslandHighlight.duration))
+                guard !Task.isCancelled else { return }
+            }
+            interaction.highlightStart = nil
+        }
         .offset(x: shellOffsetX, y: 0)
         .contentShape(shape)
         .modifier(
@@ -278,6 +321,21 @@ public struct DynamicIslandRootView: View {
             }
         }
         .gesture(islandDragGesture)
+        .onAppear {
+            guard !store.isSnapshotMode else { return }
+            interaction.syncMountState(
+                isExpanded: isExpanded,
+                showsPeek: showsPeek,
+                showsCollapsed: showActiveCollapsed,
+                showsDrag: showsDragBanner,
+                showsHUD: showsNotchHUD,
+                hudItem: store.transientHUD,
+                showsSurface: !isFlushNotchBar
+            )
+        }
+        .onDisappear {
+            interaction.cancelAllUnmountTasks()
+        }
         .onReceive(store.dragReleaseSignal) { _ in
             guard interaction.dragTranslation != .zero else { return }
             withAnimation(IslandPhysics.dragReleaseSpring) {
@@ -291,6 +349,40 @@ public struct DynamicIslandRootView: View {
                 }
             }
         }
+        .onChange(of: isExpanded) { _, active in
+            guard !store.isSnapshotMode else { return }
+            interaction.setExpandedActive(active)
+        }
+        .onChange(of: showsPeek) { _, active in
+            guard !store.isSnapshotMode else { return }
+            interaction.setPeekActive(active)
+        }
+        .onChange(of: showActiveCollapsed) { _, active in
+            guard !store.isSnapshotMode else { return }
+            interaction.setCollapsedActive(active)
+        }
+        .onChange(of: showsDragBanner) { _, showing in
+            if !showing {
+                if interaction.isStashZoneTargeted { interaction.isStashZoneTargeted = false }
+                if interaction.isAirDropZoneTargeted { interaction.isAirDropZoneTargeted = false }
+            }
+            guard !store.isSnapshotMode else { return }
+            interaction.setDragActive(showing)
+        }
+        .onChange(of: showsNotchHUD) { _, active in
+            guard !store.isSnapshotMode else { return }
+            interaction.setHUDActive(active, item: store.transientHUD)
+        }
+        .onChange(of: store.transientHUD) { _, newHUD in
+            guard !store.isSnapshotMode else { return }
+            if let newHUD {
+                interaction.retainedHUDItem = newHUD
+            }
+        }
+        .onChange(of: isFlushNotchBar) { _, flush in
+            guard !store.isSnapshotMode else { return }
+            interaction.setSurfaceActive(!flush)
+        }
         .animation(modeAnim, value: store.mode)
         .animation(IslandPhysics.hudPopSpring, value: store.transientHUD)
         .animation(IslandPhysics.peekSpring, value: store.isDraggingFile)
@@ -298,82 +390,119 @@ public struct DynamicIslandRootView: View {
         .animation(.easeInOut(duration: 0.28), value: store.currentTheme)
     }
 
-    // MARK: - Locked-Intrinsic-Size Child Content Layers
+    // MARK: - Lifecycle-Managed Locked-Intrinsic-Size Child Content Layers
 
     @ViewBuilder
     private func lockedStateContentLayers(dragParallax: CGSize) -> some View {
         let notch = store.notchMetrics
-        let expandedDim = IslandLayout.dimensions(for: .expanded, notch: notch)
-        let peekDim = IslandLayout.dimensions(for: .peek, notch: notch)
-        let collapsedDim = IslandLayout.dimensions(
-            for: store.hasCollapsedActivity ? .collapsedActive : .collapsedIdle,
-            notch: notch
-        )
-        let hudDim = IslandLayout.dimensions(for: .transientHUD, notch: notch)
-        let dragDim = IslandLayout.dimensions(for: .dragHover, notch: notch)
+        let activeCollapsed = showActiveCollapsed
+        let shouldMountExpanded = isExpanded || (!store.isSnapshotMode && interaction.keepExpandedMounted)
+        let shouldMountPeek = showsPeek || (!store.isSnapshotMode && interaction.keepPeekMounted)
+        let shouldMountCollapsed = activeCollapsed || (!store.isSnapshotMode && interaction.keepCollapsedMounted)
+        let shouldMountDrag = showsDragBanner || (!store.isSnapshotMode && interaction.keepDragMounted)
+        let shouldMountHUD = showsNotchHUD || (!store.isSnapshotMode && interaction.keepHUDMounted)
+        let activeHUD = store.transientHUD ?? (store.isSnapshotMode ? nil : interaction.retainedHUDItem)
 
         ZStack(alignment: .top) {
-            ExpandedIslandView(store: store, dimensions: expandedDim, dragParallax: dragParallax)
-                .compositingGroup()
-                .scaleEffect(isExpanded ? 1.0 : 0.90, anchor: .top)
-                .blur(radius: isExpanded ? 0 : 7)
-                .opacity(isExpanded ? 1 : 0)
-                .allowsHitTesting(isExpanded)
-                .animation(
-                    isExpanded ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
-                    value: isExpanded
-                )
-
-            PeekIslandView(store: store, dimensions: peekDim)
-                .offset(x: dragParallax.width * 0.22, y: dragParallax.height * 0.18)
-                .compositingGroup()
-                .scaleEffect(showsPeek ? 1.0 : 0.92, anchor: .top)
-                .blur(radius: showsPeek ? 0 : 5)
-                .opacity(showsPeek ? 1 : 0)
-                .allowsHitTesting(showsPeek)
-                .animation(
-                    showsPeek ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
-                    value: showsPeek
-                )
-
-            CollapsedIslandView(store: store, dimensions: collapsedDim)
-                .compositingGroup()
-                .opacity(showsCollapsed ? 1 : 0)
-                .allowsHitTesting(showsCollapsed)
-                .animation(
-                    showsCollapsed ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
-                    value: showsCollapsed
-                )
-
-            dragHoverBanner(dimensions: dragDim)
-                .compositingGroup()
-                .scaleEffect(showsDragBanner ? 1.0 : 0.92, anchor: .top)
-                .blur(radius: showsDragBanner ? 0 : 5)
-                .opacity(showsDragBanner ? 1 : 0)
-                .allowsHitTesting(showsDragBanner)
-                .animation(
-                    showsDragBanner ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
-                    value: showsDragBanner
-                )
-
-            if let hud = store.transientHUD {
-                TransientHUDView(
-                    item: hud,
-                    theme: theme,
-                    dimensions: hudDim,
-                    isFloatingPill: false,
-                    onDismiss: { store.dismissHUD() }
-                )
-                .compositingGroup()
-                .scaleEffect(showsNotchHUD ? 1.0 : 0.95, anchor: .center)
-                .blur(radius: showsNotchHUD ? 0 : 4)
-                .opacity(showsNotchHUD ? 1 : 0)
-                .allowsHitTesting(showsNotchHUD)
-                .animation(
-                    showsNotchHUD ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
-                    value: showsNotchHUD
-                )
+            ZStack(alignment: .top) {
+                if shouldMountExpanded {
+                    let expandedDim = IslandLayout.dimensions(for: .expanded, notch: notch)
+                    ExpandedIslandView(store: store, dimensions: expandedDim, dragParallax: dragParallax)
+                        .scaleEffect(isExpanded ? 1.0 : 0.90, anchor: .top)
+                        .opacity(isExpanded ? 1.0 : 0.0)
+                        .allowsHitTesting(isExpanded)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.90, anchor: .top).combined(with: .opacity)
+                        )
+                }
             }
+            .animation(
+                isExpanded ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
+                value: isExpanded
+            )
+
+            ZStack(alignment: .top) {
+                if shouldMountPeek {
+                    let peekDim = IslandLayout.dimensions(for: .peek, notch: notch)
+                    PeekIslandView(store: store, dimensions: peekDim)
+                        .offset(x: dragParallax.width * 0.22, y: dragParallax.height * 0.18)
+                        .scaleEffect(showsPeek ? 1.0 : 0.92, anchor: .top)
+                        .opacity(showsPeek ? 1.0 : 0.0)
+                        .allowsHitTesting(showsPeek)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.92, anchor: .top).combined(with: .opacity)
+                        )
+                }
+            }
+            .animation(
+                showsPeek ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
+                value: showsPeek
+            )
+
+            ZStack(alignment: .top) {
+                if shouldMountCollapsed {
+                    let collapsedDim = IslandLayout.dimensions(
+                        for: store.hasCollapsedActivity ? .collapsedActive : .collapsedIdle,
+                        notch: notch
+                    )
+                    CollapsedIslandView(store: store, dimensions: collapsedDim)
+                        .opacity(activeCollapsed ? 1.0 : 0.0)
+                        .allowsHitTesting(activeCollapsed)
+                        .transition(.opacity)
+                }
+            }
+            .animation(
+                activeCollapsed ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
+                value: activeCollapsed
+            )
+
+            ZStack(alignment: .top) {
+                if shouldMountDrag {
+                    let dragDim = IslandLayout.dimensions(for: .dragHover, notch: notch)
+                    dragHoverBanner(dimensions: dragDim)
+                        .scaleEffect(showsDragBanner ? 1.0 : 0.92, anchor: .top)
+                        .opacity(showsDragBanner ? 1.0 : 0.0)
+                        .allowsHitTesting(showsDragBanner)
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .scale(scale: 0.92, anchor: .top).combined(with: .opacity)
+                        )
+                }
+            }
+            .animation(
+                showsDragBanner ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
+                value: showsDragBanner
+            )
+
+            ZStack(alignment: .top) {
+                if shouldMountHUD, let hud = activeHUD {
+                    let hudDim = IslandLayout.dimensions(for: .transientHUD, notch: notch)
+                    TransientHUDView(
+                        item: hud,
+                        theme: theme,
+                        dimensions: hudDim,
+                        isFloatingPill: false,
+                        onDismiss: { store.dismissHUD() }
+                    )
+                    .scaleEffect(showsNotchHUD ? 1.0 : 0.95, anchor: .center)
+                    .opacity(showsNotchHUD ? 1.0 : 0.0)
+                    .allowsHitTesting(showsNotchHUD)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .scale(scale: 0.95, anchor: .center).combined(with: .opacity)
+                    )
+                }
+            }
+            .animation(
+                showsNotchHUD ? IslandPhysics.contentAppearAnimation : IslandPhysics.contentDisappearAnimation,
+                value: showsNotchHUD
+            )
         }
     }
 
@@ -405,17 +534,19 @@ public struct DynamicIslandRootView: View {
                 )
             }
 
-            RadialGradient(
-                colors: [
-                    theme.primaryAccent.opacity(0.22),
-                    theme.secondaryAccent.opacity(0.08),
-                    Color.clear
-                ],
-                center: UnitPoint(x: 0.5, y: 0.78),
-                startRadius: 4,
-                endRadius: dim.width * 0.44
-            )
-            .opacity(store.isDraggingFile ? 1 : 0)
+            if store.isDraggingFile || (!store.isSnapshotMode && interaction.keepDragMounted) {
+                RadialGradient(
+                    colors: [
+                        theme.primaryAccent.opacity(0.22),
+                        theme.secondaryAccent.opacity(0.08),
+                        Color.clear
+                    ],
+                    center: UnitPoint(x: 0.5, y: 0.78),
+                    startRadius: 4,
+                    endRadius: dim.width * 0.44
+                )
+                .opacity(store.isDraggingFile ? 1 : 0)
+            }
         }
         .allowsHitTesting(false)
     }
@@ -432,7 +563,7 @@ public struct DynamicIslandRootView: View {
             )
             .modifier(
                 ConditionalFileDropModifier(
-                    isEnabled: !store.isSnapshotMode,
+                    isEnabled: !store.isSnapshotMode && showsDragBanner,
                     isTargeted: $interaction.isStashZoneTargeted,
                     onDropProviders: { providers in
                         handleDroppedProviders(providers, destination: .shelf)
@@ -450,7 +581,7 @@ public struct DynamicIslandRootView: View {
             )
             .modifier(
                 ConditionalFileDropModifier(
-                    isEnabled: !store.isSnapshotMode,
+                    isEnabled: !store.isSnapshotMode && showsDragBanner,
                     isTargeted: $interaction.isAirDropZoneTargeted,
                     onDropProviders: { providers in
                         handleDroppedProviders(providers, destination: .airDrop)
@@ -605,11 +736,200 @@ public struct DynamicIslandRootView: View {
     }
 }
 
+private struct HighlightTrigger: Equatable {
+    let mode: IslandMode
+    let tab: IslandTab
+    let hovered: Bool
+    let dragging: Bool
+}
+
 @MainActor
 private final class RootInteractionState: ObservableObject {
+    private static let unmountSettleNanoseconds: UInt64 = 380_000_000
+
+    @Published var highlightStart: Date?
     @Published var dragTranslation: CGSize = .zero
     @Published var isStashZoneTargeted: Bool = false
     @Published var isAirDropZoneTargeted: Bool = false
+
+    @Published var keepExpandedMounted: Bool = false
+    @Published var keepPeekMounted: Bool = false
+    @Published var keepCollapsedMounted: Bool = false
+    @Published var keepDragMounted: Bool = false
+    @Published var keepHUDMounted: Bool = false
+    @Published var keepSurfaceMounted: Bool = false
+    @Published var retainedHUDItem: TransientHUDItem? = nil
+
+    private var expandedUnmountTask: Task<Void, Never>?
+    private var peekUnmountTask: Task<Void, Never>?
+    private var collapsedUnmountTask: Task<Void, Never>?
+    private var dragUnmountTask: Task<Void, Never>?
+    private var hudUnmountTask: Task<Void, Never>?
+    private var surfaceUnmountTask: Task<Void, Never>?
+
+    deinit {
+        expandedUnmountTask?.cancel()
+        peekUnmountTask?.cancel()
+        collapsedUnmountTask?.cancel()
+        dragUnmountTask?.cancel()
+        hudUnmountTask?.cancel()
+        surfaceUnmountTask?.cancel()
+    }
+
+    func syncMountState(
+        isExpanded: Bool,
+        showsPeek: Bool,
+        showsCollapsed: Bool,
+        showsDrag: Bool,
+        showsHUD: Bool,
+        hudItem: TransientHUDItem?,
+        showsSurface: Bool
+    ) {
+        if isExpanded {
+            expandedUnmountTask?.cancel()
+            expandedUnmountTask = nil
+            if !keepExpandedMounted { keepExpandedMounted = true }
+        }
+        if showsPeek {
+            peekUnmountTask?.cancel()
+            peekUnmountTask = nil
+            if !keepPeekMounted { keepPeekMounted = true }
+        }
+        if showsCollapsed {
+            collapsedUnmountTask?.cancel()
+            collapsedUnmountTask = nil
+            if !keepCollapsedMounted { keepCollapsedMounted = true }
+        }
+        if showsDrag {
+            dragUnmountTask?.cancel()
+            dragUnmountTask = nil
+            if !keepDragMounted { keepDragMounted = true }
+        }
+        if let hudItem {
+            retainedHUDItem = hudItem
+        }
+        if showsHUD {
+            hudUnmountTask?.cancel()
+            hudUnmountTask = nil
+            if !keepHUDMounted { keepHUDMounted = true }
+        }
+        if showsSurface {
+            surfaceUnmountTask?.cancel()
+            surfaceUnmountTask = nil
+            if !keepSurfaceMounted { keepSurfaceMounted = true }
+        }
+    }
+
+    func setExpandedActive(_ active: Bool) {
+        expandedUnmountTask?.cancel()
+        expandedUnmountTask = nil
+        if active {
+            if !keepExpandedMounted { keepExpandedMounted = true }
+        } else if keepExpandedMounted {
+            expandedUnmountTask = scheduleUnmount { state in
+                state.expandedUnmountTask = nil
+                if state.keepExpandedMounted { state.keepExpandedMounted = false }
+            }
+        }
+    }
+
+    func setPeekActive(_ active: Bool) {
+        peekUnmountTask?.cancel()
+        peekUnmountTask = nil
+        if active {
+            if !keepPeekMounted { keepPeekMounted = true }
+        } else if keepPeekMounted {
+            peekUnmountTask = scheduleUnmount { state in
+                state.peekUnmountTask = nil
+                if state.keepPeekMounted { state.keepPeekMounted = false }
+            }
+        }
+    }
+
+    func setCollapsedActive(_ active: Bool) {
+        collapsedUnmountTask?.cancel()
+        collapsedUnmountTask = nil
+        if active {
+            if !keepCollapsedMounted { keepCollapsedMounted = true }
+        } else if keepCollapsedMounted {
+            collapsedUnmountTask = scheduleUnmount { state in
+                state.collapsedUnmountTask = nil
+                if state.keepCollapsedMounted { state.keepCollapsedMounted = false }
+            }
+        }
+    }
+
+    func setDragActive(_ active: Bool) {
+        dragUnmountTask?.cancel()
+        dragUnmountTask = nil
+        if active {
+            if !keepDragMounted { keepDragMounted = true }
+        } else if keepDragMounted {
+            dragUnmountTask = scheduleUnmount { state in
+                state.dragUnmountTask = nil
+                if state.keepDragMounted { state.keepDragMounted = false }
+            }
+        }
+    }
+
+    func setHUDActive(_ active: Bool, item: TransientHUDItem?) {
+        hudUnmountTask?.cancel()
+        hudUnmountTask = nil
+        if let item {
+            retainedHUDItem = item
+        }
+        if active {
+            if !keepHUDMounted { keepHUDMounted = true }
+        } else if keepHUDMounted {
+            hudUnmountTask = scheduleUnmount { state in
+                state.hudUnmountTask = nil
+                if state.keepHUDMounted { state.keepHUDMounted = false }
+                state.retainedHUDItem = nil
+            }
+        } else {
+            retainedHUDItem = nil
+        }
+    }
+
+    func setSurfaceActive(_ active: Bool) {
+        surfaceUnmountTask?.cancel()
+        surfaceUnmountTask = nil
+        if active {
+            if !keepSurfaceMounted { keepSurfaceMounted = true }
+        } else if keepSurfaceMounted {
+            surfaceUnmountTask = scheduleUnmount { state in
+                state.surfaceUnmountTask = nil
+                if state.keepSurfaceMounted { state.keepSurfaceMounted = false }
+            }
+        }
+    }
+
+    func cancelAllUnmountTasks() {
+        expandedUnmountTask?.cancel()
+        expandedUnmountTask = nil
+        peekUnmountTask?.cancel()
+        peekUnmountTask = nil
+        collapsedUnmountTask?.cancel()
+        collapsedUnmountTask = nil
+        dragUnmountTask?.cancel()
+        dragUnmountTask = nil
+        hudUnmountTask?.cancel()
+        hudUnmountTask = nil
+        surfaceUnmountTask?.cancel()
+        surfaceUnmountTask = nil
+    }
+
+    private func scheduleUnmount(_ apply: @escaping @MainActor (RootInteractionState) -> Void) -> Task<Void, Never> {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.unmountSettleNanoseconds)
+            guard !Task.isCancelled, let self else { return }
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                apply(self)
+            }
+        }
+    }
 }
 
 private struct ConditionalFileDropModifier: ViewModifier {

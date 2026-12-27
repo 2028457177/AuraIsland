@@ -4,15 +4,18 @@ import SwiftUI
 /// and full theme-reactive materiality.
 public struct SystemTabView: View {
     @ObservedObject public var store: IslandStateStore
+    @ObservedObject private var metrics: SystemMetricsService
+    @ObservedObject private var controls: SystemControlService
     @StateObject private var volumeDragState = VolumeDragState()
 
     public init(store: IslandStateStore) {
         self.store = store
+        self.metrics = store.metrics
+        self.controls = store.systemControl
     }
 
     private var theme: IslandTheme { store.currentTheme }
-    private var snapshot: SystemMetricsSnapshot { store.metrics.current }
-    private var controls: SystemControlService { store.systemControl }
+    private var snapshot: SystemMetricsSnapshot { metrics.current }
     private var isNotched: Bool { store.notchMetrics.hasNotch }
 
     private var batteryRingColor: Color {
@@ -49,7 +52,7 @@ public struct SystemTabView: View {
                     title: "CPU",
                     valueText: "\(snapshot.cpuPercent)%",
                     subtitle: "实时负载",
-                    points: store.metrics.cpuHistory,
+                    points: metrics.cpuHistory,
                     lineColors: theme.cpuSparklineColors,
                     accentColor: theme.cpuSparklineColors.first ?? theme.primaryAccent,
                     height: cardsHeight
@@ -58,7 +61,7 @@ public struct SystemTabView: View {
                     title: "MEM",
                     valueText: "\(snapshot.memoryPercent)%",
                     subtitle: snapshot.formattedMemorySummary,
-                    points: store.metrics.memoryHistory,
+                    points: metrics.memoryHistory,
                     lineColors: theme.memSparklineColors,
                     accentColor: theme.memSparklineColors.first ?? theme.secondaryAccent,
                     height: cardsHeight

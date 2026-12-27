@@ -117,6 +117,7 @@ public struct ExpandedIslandView: View {
                 } label: {
                     HStack(spacing: 5) {
                         ThemeSwatch(theme: item, diameter: 12, isSelected: isSelected)
+                            .equatable()
 
                         Text(item.shortName)
                             .font(.system(size: 10.5, weight: isSelected ? .semibold : .medium))
@@ -147,8 +148,10 @@ public struct ExpandedIslandView: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
+                    let next = hovering ? item : (hoverState.hoveredTheme == item ? nil : hoverState.hoveredTheme)
+                    guard hoverState.hoveredTheme != next else { return }
                     withAnimation(IslandPhysics.microSpring) {
-                        hoverState.hoveredTheme = hovering ? item : (hoverState.hoveredTheme == item ? nil : hoverState.hoveredTheme)
+                        hoverState.hoveredTheme = next
                     }
                 }
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -170,6 +173,7 @@ public struct ExpandedIslandView: View {
             }
             .buttonStyle(IslandPressButtonStyle())
             .onHover { hovering in
+                guard hoverState.isCloseDockHovered != hovering else { return }
                 withAnimation(IslandPhysics.microSpring) {
                     hoverState.isCloseDockHovered = hovering
                 }
@@ -241,8 +245,10 @@ public struct ExpandedIslandView: View {
                 }
                 .buttonStyle(.plain)
                 .onHover { hovering in
+                    let next = hovering ? tab : (hoverState.hoveredTab == tab ? nil : hoverState.hoveredTab)
+                    guard hoverState.hoveredTab != next else { return }
                     withAnimation(IslandPhysics.microSpring) {
-                        hoverState.hoveredTab = hovering ? tab : (hoverState.hoveredTab == tab ? nil : hoverState.hoveredTab)
+                        hoverState.hoveredTab = next
                     }
                 }
                 .help(tab.localizedTitle)
@@ -287,11 +293,13 @@ public struct ExpandedIslandView: View {
                     )
 
                 ThemeSwatch(theme: theme, diameter: active ? 14 : 12)
+                    .equatable()
             }
             .frame(width: 24, height: 24)
         }
         .buttonStyle(IslandPressButtonStyle())
         .onHover { hovering in
+            guard hoverState.isThemeOrbHovered != hovering else { return }
             withAnimation(IslandPhysics.microSpring) {
                 hoverState.isThemeOrbHovered = hovering
             }
@@ -325,6 +333,7 @@ public struct ExpandedIslandView: View {
         }
         .buttonStyle(IslandPressButtonStyle())
         .onHover { hovering in
+            guard hoverState.isPinHovered != hovering else { return }
             withAnimation(IslandPhysics.microSpring) {
                 hoverState.isPinHovered = hovering
             }
@@ -488,9 +497,8 @@ public struct ExpandedIslandView: View {
     }
 
     private static func formattedClockNow() -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        return formatter.string(from: Date())
+        let components = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        return String(format: "%02d:%02d", components.hour ?? 0, components.minute ?? 0)
     }
 }
 
@@ -503,7 +511,7 @@ private final class ExpandedHeaderHoverState: ObservableObject {
     @Published var isCloseDockHovered: Bool = false
 }
 
-private struct ThemeSwatch: View {
+private struct ThemeSwatch: View, Equatable {
     let theme: IslandTheme
     let diameter: CGFloat
     var isSelected = false

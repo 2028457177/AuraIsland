@@ -1,5 +1,17 @@
 import SwiftUI
 
+enum IslandHighlight: EnvironmentKey {
+    static let defaultValue: Date? = nil
+    static let duration: TimeInterval = 1.2
+}
+
+extension EnvironmentValues {
+    var islandHighlightStart: Date? {
+        get { self[IslandHighlight.self] }
+        set { self[IslandHighlight.self] = newValue }
+    }
+}
+
 // MARK: - Rotating Aurora Rim Border
 
 public struct IslandAuroraBorderOverlay<S: Shape>: View {
@@ -8,6 +20,7 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
     public let lineWidth: CGFloat
     public let opacity: Double
     public let speed: Double
+    @Environment(\.islandHighlightStart) private var highlightStart
     public let isActive: Bool
     public let staticAngleDegrees: Double?
 
@@ -37,9 +50,13 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
             strokeLayer(angleDegrees: 28)
         } else {
             TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                let angle = (context.date.timeIntervalSinceReferenceDate * speed)
-                    .truncatingRemainder(dividingBy: 360)
-                strokeLayer(angleDegrees: angle)
+                if let start = highlightStart {
+                    let t = min(1, max(0, context.date.timeIntervalSince(start) / IslandHighlight.duration))
+                    strokeLayer(angleDegrees: 28 + speed * sin(.pi * t))
+                } else {
+                    strokeLayer(angleDegrees: (context.date.timeIntervalSinceReferenceDate * speed)
+                        .truncatingRemainder(dividingBy: 360))
+                }
             }
         }
     }
@@ -83,6 +100,7 @@ private extension Shape {
 // MARK: - Specular Glass Shimmer Sweep
 
 public struct SpecularShimmerModifier: ViewModifier {
+    @Environment(\.islandHighlightStart) private var highlightStart
     public let isActive: Bool
     public let tint: Color
     public let opacity: Double
@@ -109,9 +127,12 @@ public struct SpecularShimmerModifier: ViewModifier {
                 shimmerLayer(progress: staticProgress)
             } else if isActive && opacity > 0.001 {
                 TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                    let t = context.date.timeIntervalSinceReferenceDate
-                    let cycle = t.truncatingRemainder(dividingBy: duration) / duration
-                    shimmerLayer(progress: cycle)
+                    if let start = highlightStart {
+                        shimmerLayer(progress: min(1, max(0, context.date.timeIntervalSince(start) / duration)))
+                    } else {
+                        let t = context.date.timeIntervalSinceReferenceDate
+                        shimmerLayer(progress: t.truncatingRemainder(dividingBy: duration) / duration)
+                    }
                 }
             }
         }

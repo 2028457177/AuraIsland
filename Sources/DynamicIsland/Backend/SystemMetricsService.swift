@@ -1,8 +1,9 @@
 import AppKit
+import CoreGraphics
 import Darwin
 import Foundation
+import ImageIO
 import IOKit.ps
-import UniformTypeIdentifiers
 
 // MARK: - System Telemetry Models
 
@@ -71,6 +72,10 @@ public struct BatteryStatus: Sendable, Equatable {
 }
 
 public struct SystemMetricsSnapshot: Sendable, Equatable {
+    var isDaylight: Bool {
+        (6..<18).contains(Calendar.current.component(.hour, from: timestamp))
+    }
+
     public let cpuUsage: Double
     public let memoryUsage: Double
     public let memoryUsedGB: Double
@@ -125,10 +130,13 @@ public struct SystemMetricsSnapshot: Sendable, Equatable {
 
 private final class HardwareMetricsCollector: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.auraisland.metrics.collector", qos: .utility)
+    // Reuse the host send right across samples and release it with the collector.
+    private let host = mach_host_self()
     private var previousCPUInfo: processor_info_array_t?
     private var previousCPUInfoCount: mach_msg_type_number_t = 0
 
     deinit {
+        mach_port_deallocate(mach_task_self_, host)
         if let prev = previousCPUInfo {
             let size = vm_size_t(previousCPUInfoCount) * vm_size_t(MemoryLayout<integer_t>.stride)
             vm_deallocate(mach_task_self_, vm_address_t(bitPattern: prev), size)
@@ -158,13 +166,25 @@ private final class HardwareMetricsCollector: @unchecked Sendable {
         }
     }
 
+    func sampleBatteryAsync() async -> BatteryStatus {
+        await withCheckedContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: BatteryStatus(hasBattery: false, percentage: 100, isCharging: false, isPluggedIn: true))
+                    return
+                }
+                continuation.resume(returning: self.sampleBatteryStatus())
+            }
+        }
+    }
+
     private func sampleCPUUsage() -> Double {
         var numCPUsU: natural_t = 0
         var cpuInfo: processor_info_array_t?
         var numCPUInfo: mach_msg_type_number_t = 0
 
         let result = host_processor_info(
-            mach_host_self(),
+            host,
             PROCESSOR_CPU_LOAD_INFO,
             &numCPUsU,
             &cpuInfo,
@@ -227,7 +247,7 @@ private final class HardwareMetricsCollector: @unchecked Sendable {
 
         let kr: kern_return_t = withUnsafeMutablePointer(to: &stats) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { rebound in
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, rebound, &count)
+                host_statistics64(host, HOST_VM_INFO64, rebound, &count)
             }
         }
 
@@ -246,47 +266,104 @@ private final class HardwareMetricsCollector: @unchecked Sendable {
     }
 
     private func sampleBatteryStatus() -> BatteryStatus {
-        guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-              let sources = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef],
-              !sources.isEmpty
-        else {
-            return BatteryStatus(hasBattery: false, percentage: 100, isCharging: false, isPluggedIn: true)
-        }
-
-        for source in sources {
-            guard let description = IOPSGetPowerSourceDescription(blob, source)?.takeUnretainedValue() as? [String: Any] else {
-                continue
+        autoreleasepool {
+            guard let blob = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+                  let sources = IOPSCopyPowerSourcesList(blob)?.takeRetainedValue() as? [CFTypeRef],
+                  !sources.isEmpty
+            else {
+                return BatteryStatus(hasBattery: false, percentage: 100, isCharging: false, isPluggedIn: true)
             }
 
-            let type = description[kIOPSTypeKey as String] as? String
-            if type == kIOPSInternalBatteryType as String || description[kIOPSCurrentCapacityKey as String] != nil {
-                let current = description[kIOPSCurrentCapacityKey as String] as? Int ?? 100
-                let maxCap = max(1, description[kIOPSMaxCapacityKey as String] as? Int ?? 100)
-                let percent = Int((Double(current) / Double(maxCap) * 100.0).rounded())
-                let isCharging = description[kIOPSIsChargingKey as String] as? Bool ?? false
-                let powerState = description[kIOPSPowerSourceStateKey as String] as? String
-                let isPluggedIn = (powerState == kIOPSACPowerValue as String) || isCharging
-
-                let rawTime: Int?
-                if isCharging {
-                    let t = description[kIOPSTimeToFullChargeKey as String] as? Int
-                    rawTime = (t != nil && t! > 0) ? t : nil
-                } else {
-                    let t = description[kIOPSTimeToEmptyKey as String] as? Int
-                    rawTime = (t != nil && t! > 0) ? t : nil
+            for source in sources {
+                guard let description = IOPSGetPowerSourceDescription(blob, source)?.takeUnretainedValue() as? [String: Any] else {
+                    continue
                 }
 
-                return BatteryStatus(
-                    hasBattery: true,
-                    percentage: percent,
-                    isCharging: isCharging,
-                    isPluggedIn: isPluggedIn,
-                    timeRemainingMinutes: rawTime
-                )
-            }
-        }
+                let type = description[kIOPSTypeKey as String] as? String
+                if type == kIOPSInternalBatteryType as String || description[kIOPSCurrentCapacityKey as String] != nil {
+                    let current = description[kIOPSCurrentCapacityKey as String] as? Int ?? 100
+                    let maxCap = max(1, description[kIOPSMaxCapacityKey as String] as? Int ?? 100)
+                    let percent = Int((Double(current) / Double(maxCap) * 100.0).rounded())
+                    let isCharging = description[kIOPSIsChargingKey as String] as? Bool ?? false
+                    let powerState = description[kIOPSPowerSourceStateKey as String] as? String
+                    let isPluggedIn = (powerState == kIOPSACPowerValue as String) || isCharging
 
-        return BatteryStatus(hasBattery: false, percentage: 100, isCharging: false, isPluggedIn: true)
+                    let rawTime: Int?
+                    if isCharging {
+                        let t = description[kIOPSTimeToFullChargeKey as String] as? Int
+                        rawTime = (t != nil && t! > 0) ? t : nil
+                    } else {
+                        let t = description[kIOPSTimeToEmptyKey as String] as? Int
+                        rawTime = (t != nil && t! > 0) ? t : nil
+                    }
+
+                    return BatteryStatus(
+                        hasBattery: true,
+                        percentage: percent,
+                        isCharging: isCharging,
+                        isPluggedIn: isPluggedIn,
+                        timeRemainingMinutes: rawTime
+                    )
+                }
+            }
+
+            return BatteryStatus(hasBattery: false, percentage: 100, isCharging: false, isPluggedIn: true)
+        }
+    }
+}
+
+// MARK: - Event-Driven IOKit Power Source Observer (Zero Idle Polling Wakeups)
+
+private final class PowerSourceNotificationObserver: @unchecked Sendable {
+    private let lock = NSLock()
+    private var runLoopSource: CFRunLoopSource?
+    private var onChange: (@Sendable () -> Void)?
+
+    var isActive: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return runLoopSource != nil
+    }
+
+    init(onChange: @escaping @Sendable () -> Void) {
+        self.onChange = onChange
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        let callback: IOPowerSourceCallbackType = { context in
+            guard let context else { return }
+            let observer = Unmanaged<PowerSourceNotificationObserver>.fromOpaque(context).takeUnretainedValue()
+            observer.fire()
+        }
+        if let unmanagedSource = IOPSNotificationCreateRunLoopSource(callback, context) {
+            let source = unmanagedSource.takeRetainedValue()
+            lock.lock()
+            self.runLoopSource = source
+            lock.unlock()
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+    }
+
+    deinit {
+        invalidate()
+    }
+
+    func invalidate() {
+        lock.lock()
+        let source = runLoopSource
+        runLoopSource = nil
+        onChange = nil
+        lock.unlock()
+
+        if let source {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            CFRunLoopSourceInvalidate(source)
+        }
+    }
+
+    private func fire() {
+        lock.lock()
+        let handler = onChange
+        lock.unlock()
+        handler?()
     }
 }
 
@@ -296,6 +373,12 @@ private final class HardwareMetricsCollector: @unchecked Sendable {
 public final class SystemMetricsService: ObservableObject {
     public static let maxHistoryPoints = 20
 
+    public enum SamplingVisibility: Equatable, Sendable {
+        case collapsed
+        case expandedOther
+        case expandedSystem
+    }
+
     @Published public private(set) var current: SystemMetricsSnapshot
     @Published public private(set) var cpuHistory: [Double]
     @Published public private(set) var memoryHistory: [Double]
@@ -304,8 +387,18 @@ public final class SystemMetricsService: ObservableObject {
 
     private let collector = HardwareMetricsCollector()
     private var monitorTask: Task<Void, Never>?
+    private var powerNotificationTask: Task<Void, Never>?
+    private var powerObserver: PowerSourceNotificationObserver?
     private var previousBattery: BatteryStatus?
     private var didAlertLowBattery: Bool = false
+    private var isMonitoring: Bool = false
+    private var fullSamplingInterval: TimeInterval = 1.5
+    private var expandedBatteryInterval: TimeInterval = 6.0
+    private var collapsedBatteryInterval: TimeInterval = 15.0
+    private var visibility: SamplingVisibility = .collapsed
+    private var hasExplicitVisibility: Bool = false
+    private var activeTaskMode: SamplingVisibility? = nil
+    private var activeTaskInterval: TimeInterval? = nil
 
     public init() {
         self.current = .placeholder
@@ -321,32 +414,75 @@ public final class SystemMetricsService: ObservableObject {
 
     deinit {
         monitorTask?.cancel()
+        powerNotificationTask?.cancel()
+        powerObserver?.invalidate()
     }
 
-    public func startMonitoring(interval: TimeInterval = 1.5) {
-        stopMonitoring()
-        let clampedInterval = max(0.5, interval)
+    public func setActiveVisibility(isExpanded: Bool, isSystemTab: Bool) {
+        setVisibility(isExpanded: isExpanded, isSystemTab: isSystemTab)
+    }
 
-        monitorTask = Task { [weak self] in
-            guard let self else { return }
-            await self.performSample(suppressPowerAlerts: true)
+    public func setVisibility(isExpanded: Bool, isSystemTab: Bool) {
+        hasExplicitVisibility = true
+        let nextVisibility: SamplingVisibility = isExpanded
+            ? (isSystemTab ? .expandedSystem : .expandedOther)
+            : .collapsed
+        guard nextVisibility != visibility else { return }
+        visibility = nextVisibility
 
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(clampedInterval * 1_000_000_000))
-                guard !Task.isCancelled else { break }
-                await self.performSample(suppressPowerAlerts: false)
-            }
+        if isMonitoring {
+            restartSamplingTaskIfNeeded(suppressInitialPowerAlerts: previousBattery == nil)
         }
     }
 
+    public func startMonitoring(interval: TimeInterval = 1.5) {
+        let clamped = max(0.5, interval)
+        let targetVisibility: SamplingVisibility
+        if clamped >= 10.0 {
+            hasExplicitVisibility = false
+            collapsedBatteryInterval = clamped
+            targetVisibility = .collapsed
+        } else if clamped >= 4.0 {
+            hasExplicitVisibility = false
+            expandedBatteryInterval = clamped
+            targetVisibility = .expandedOther
+        } else {
+            fullSamplingInterval = clamped
+            targetVisibility = hasExplicitVisibility ? visibility : .expandedSystem
+        }
+
+        let wasMonitoring = isMonitoring
+        isMonitoring = true
+        visibility = targetVisibility
+
+        // Register IOKit power source notifications once for instant plug/unplug/charge/low-battery events with zero polling.
+        if powerObserver == nil {
+            powerObserver = PowerSourceNotificationObserver { [weak self] in
+                Task { @MainActor [weak self] in
+                    self?.schedulePowerNotificationSample()
+                }
+            }
+        }
+
+        let suppressAlerts = !wasMonitoring && previousBattery == nil
+        restartSamplingTaskIfNeeded(suppressInitialPowerAlerts: suppressAlerts, force: !wasMonitoring)
+    }
+
     public func stopMonitoring() {
+        isMonitoring = false
+        activeTaskMode = nil
+        activeTaskInterval = nil
         monitorTask?.cancel()
         monitorTask = nil
+        powerNotificationTask?.cancel()
+        powerNotificationTask = nil
+        powerObserver?.invalidate()
+        powerObserver = nil
     }
 
     public func sampleNow() {
         Task { [weak self] in
-            await self?.performSample(suppressPowerAlerts: false)
+            await self?.performFullSample(suppressPowerAlerts: false)
         }
     }
 
@@ -376,21 +512,158 @@ public final class SystemMetricsService: ObservableObject {
         ]
     }
 
-    private func performSample(suppressPowerAlerts: Bool) async {
+    private func effectiveInterval(for mode: SamplingVisibility) -> TimeInterval {
+        switch mode {
+        case .collapsed:
+            return collapsedBatteryInterval
+        case .expandedOther:
+            return expandedBatteryInterval
+        case .expandedSystem:
+            return fullSamplingInterval
+        }
+    }
+
+    private func restartSamplingTaskIfNeeded(suppressInitialPowerAlerts: Bool, force: Bool = false) {
+        let mode = visibility
+        let targetInterval = effectiveInterval(for: mode)
+        if !force,
+           monitorTask != nil,
+           activeTaskMode == mode,
+           activeTaskInterval == targetInterval {
+            return
+        }
+
+        monitorTask?.cancel()
+        monitorTask = nil
+        activeTaskMode = mode
+        activeTaskInterval = targetInterval
+
+        let hasPowerObserver = powerObserver?.isActive ?? false
+
+        monitorTask = Task { [weak self] in
+            guard let self else { return }
+
+            switch mode {
+            case .collapsed:
+                // Seed battery state once on startup without polling CPU/memory.
+                if suppressInitialPowerAlerts || self.previousBattery == nil {
+                    await self.performBatterySample(suppressPowerAlerts: true, includeHourChange: false)
+                }
+                // IOKit observer delivers instant power events with zero idle wakeups; only fall back to 15s poll if unavailable.
+                guard !hasPowerObserver else { return }
+                let collapsedNs = UInt64(targetInterval * 1_000_000_000)
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: collapsedNs)
+                    guard !Task.isCancelled else { break }
+                    await self.performBatterySample(suppressPowerAlerts: false, includeHourChange: false)
+                }
+
+            case .expandedOther:
+                // Refresh battery & clock hour on expand, then 6s battery-only check (deduplicated).
+                await self.performBatterySample(suppressPowerAlerts: suppressInitialPowerAlerts, includeHourChange: true)
+                let expandedNs = UInt64(targetInterval * 1_000_000_000)
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: expandedNs)
+                    guard !Task.isCancelled else { break }
+                    await self.performBatterySample(suppressPowerAlerts: false, includeHourChange: true)
+                }
+
+            case .expandedSystem:
+                // Immediate full telemetry sample on entering System tab + 1.5s live cadence while visible.
+                await self.performFullSample(suppressPowerAlerts: suppressInitialPowerAlerts)
+                let intervalNs = UInt64(targetInterval * 1_000_000_000)
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: intervalNs)
+                    guard !Task.isCancelled else { break }
+                    await self.performFullSample(suppressPowerAlerts: false)
+                }
+            }
+        }
+    }
+
+    private func schedulePowerNotificationSample() {
+        guard isMonitoring else { return }
+        powerNotificationTask?.cancel()
+        powerNotificationTask = Task { [weak self] in
+            // Coalesce burst IOKit power notifications (e.g. MagSafe attach/detach).
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            guard !Task.isCancelled, let self else { return }
+            await self.performBatterySample(
+                suppressPowerAlerts: self.previousBattery == nil,
+                includeHourChange: self.visibility != .collapsed
+            )
+        }
+    }
+
+    private func performBatterySample(suppressPowerAlerts: Bool, includeHourChange: Bool) async {
+        let battery = await collector.sampleBatteryAsync()
+        guard !Task.isCancelled else { return }
+        let now = Date()
+        let prev = previousBattery
+        previousBattery = battery
+
+        let hourChanged: Bool
+        if includeHourChange {
+            let currentHour = Calendar.current.component(.hour, from: current.timestamp)
+            let newHour = Calendar.current.component(.hour, from: now)
+            hourChanged = (currentHour != newHour)
+        } else {
+            hourChanged = false
+        }
+
+        if current.battery != battery || hourChanged {
+            current = SystemMetricsSnapshot(
+                cpuUsage: current.cpuUsage,
+                memoryUsage: current.memoryUsage,
+                memoryUsedGB: current.memoryUsedGB,
+                memoryTotalGB: current.memoryTotalGB,
+                battery: battery,
+                timestamp: now
+            )
+        }
+
+        evaluatePowerEvents(previous: prev, current: battery, suppressAlerts: suppressPowerAlerts)
+    }
+
+    private func performFullSample(suppressPowerAlerts: Bool) async {
         let snapshot = await collector.sampleAsync()
+        guard !Task.isCancelled else { return }
         let prev = previousBattery
         previousBattery = snapshot.battery
 
-        current = snapshot
-        appendHistory(&cpuHistory, value: snapshot.cpuUsage)
-        appendHistory(&memoryHistory, value: snapshot.memoryUsage)
+        let currentHour = Calendar.current.component(.hour, from: current.timestamp)
+        let newHour = Calendar.current.component(.hour, from: snapshot.timestamp)
+        let snapshotChanged = current.cpuPercent != snapshot.cpuPercent
+            || current.memoryPercent != snapshot.memoryPercent
+            || abs(current.memoryUsedGB - snapshot.memoryUsedGB) >= 0.05
+            || abs(current.memoryTotalGB - snapshot.memoryTotalGB) >= 0.1
+            || current.battery != snapshot.battery
+            || currentHour != newHour
+        if snapshotChanged {
+            current = snapshot
+        }
 
-        let bat = snapshot.battery
+        var nextCPU = cpuHistory
+        appendHistory(&nextCPU, value: snapshot.cpuUsage)
+        if nextCPU != cpuHistory {
+            cpuHistory = nextCPU
+        }
+
+        var nextMem = memoryHistory
+        appendHistory(&nextMem, value: snapshot.memoryUsage)
+        if nextMem != memoryHistory {
+            memoryHistory = nextMem
+        }
+
+        evaluatePowerEvents(previous: prev, current: snapshot.battery, suppressAlerts: suppressPowerAlerts)
+    }
+
+    private func evaluatePowerEvents(previous prev: BatteryStatus?, current bat: BatteryStatus, suppressAlerts: Bool) {
         if bat.isPluggedIn || bat.percentage > 22 {
             didAlertLowBattery = false
         }
 
-        guard !suppressPowerAlerts, let prev, bat.hasBattery else { return }
+        guard !suppressAlerts, let prev, bat.hasBattery else { return }
 
         if !prev.isPluggedIn && bat.isPluggedIn {
             onPowerEvent?(.pluggedIn(percentage: bat.percentage), bat)
@@ -511,35 +784,24 @@ public struct ShelfFileItem: Identifiable, Sendable, Equatable, Codable {
     }
 }
 
-private enum ShelfThumbnailLoader {
-    static func loadImageThumbnail(url: URL, maxPixelSize: CGFloat = 96) async -> Data? {
-        await Task.detached(priority: .utility) {
-            guard FileManager.default.fileExists(atPath: url.path),
-                  let sourceImage = NSImage(contentsOf: url)
-            else {
-                return nil
-            }
+/// Serialize ImageIO work away from the main actor. Skipped rows can cancel
+/// while waiting here, before opening a file or allocating a decode buffer.
+private actor ShelfThumbnailLoader {
+    static let shared = ShelfThumbnailLoader()
 
-            let srcSize = sourceImage.size
-            guard srcSize.width > 0, srcSize.height > 0 else { return nil }
-            let scale = min(maxPixelSize / srcSize.width, maxPixelSize / srcSize.height, 1.0)
-            let targetSize = NSSize(
-                width: max(16, (srcSize.width * scale).rounded()),
-                height: max(16, (srcSize.height * scale).rounded())
-            )
-
-            let resized = NSImage(size: targetSize)
-            resized.lockFocus()
-            NSGraphicsContext.current?.imageInterpolation = .high
-            sourceImage.draw(
-                in: NSRect(origin: .zero, size: targetSize),
-                from: NSRect(origin: .zero, size: srcSize),
-                operation: .copy,
-                fraction: 1.0
-            )
-            resized.unlockFocus()
-            return resized.tiffRepresentation
-        }.value
+    func load(_ url: URL) -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool {
+            let options = [kCGImageSourceShouldCache: false] as CFDictionary
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, options) else { return nil }
+            let thumbnailOptions: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 64
+            ]
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
+        }
     }
 }
 
@@ -548,11 +810,13 @@ public final class ShelfStore: ObservableObject {
     private static let persistedPathsKey = "com.auraisland.shelfFilePaths"
 
     @Published public private(set) var items: [ShelfFileItem] = []
-    @Published public private(set) var thumbnailDataByID: [UUID: Data] = [:]
 
     private let persistToDefaults: Bool
+    private let thumbnails = NSCache<NSUUID, NSImage>()
 
     public init(persistToDefaults: Bool = true) {
+        thumbnails.countLimit = 24
+        thumbnails.totalCostLimit = 512 * 1024
         self.persistToDefaults = persistToDefaults
         if persistToDefaults {
             restorePersistedFiles()
@@ -562,40 +826,32 @@ public final class ShelfStore: ObservableObject {
     public var isEmpty: Bool { items.isEmpty }
     public var count: Int { items.count }
 
-    /// Returns a real image thumbnail if loaded, or the native macOS Finder file icon (`NSWorkspace.icon(forFile:)`).
-    public func iconImage(for item: ShelfFileItem) -> NSImage {
-        if let thumbData = thumbnailDataByID[item.id], let img = NSImage(data: thumbData) {
-            return img
-        }
-        if FileManager.default.fileExists(atPath: item.url.path) {
-            let icon = NSWorkspace.shared.icon(forFile: item.url.path)
-            icon.size = NSSize(width: 32, height: 32)
-            return icon
-        }
-        let fallback = NSImage(systemSymbolName: item.symbolName, accessibilityDescription: item.name)
-            ?? NSImage()
-        return fallback
-    }
-
-    public func hasRealThumbnail(for item: ShelfFileItem) -> Bool {
-        thumbnailDataByID[item.id] != nil
+    /// Only visible image rows request thumbnails. Keep the downsampled
+    /// pixels directly, without a PNG encode and a second decode on the UI thread.
+    func thumbnail(for item: ShelfFileItem) async -> NSImage? {
+        guard item.category == .image, !Task.isCancelled else { return nil }
+        let key = item.id as NSUUID
+        if let cached = thumbnails.object(forKey: key) { return cached }
+        guard let cg = await ShelfThumbnailLoader.shared.load(item.url),
+              !Task.isCancelled, items.contains(where: { $0.id == item.id }) else { return nil }
+        let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        thumbnails.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
+        return image
     }
 
     @discardableResult
     public func addFiles(urls: [URL]) -> [ShelfFileItem] {
+        var known = Set(items.map { $0.url.standardizedFileURL })
         var added: [ShelfFileItem] = []
         for url in urls {
             let standardized = url.standardizedFileURL
-            guard FileManager.default.fileExists(atPath: standardized.path) else { continue }
-            if items.contains(where: { $0.url.standardizedFileURL == standardized }) {
-                continue
-            }
-            let item = ShelfFileItem.from(url: standardized)
-            items.insert(item, at: 0)
-            added.append(item)
-            scheduleThumbnailIfImage(item)
+            guard known.insert(standardized).inserted,
+                  FileManager.default.fileExists(atPath: standardized.path) else { continue }
+            added.append(ShelfFileItem.from(url: standardized))
         }
         if !added.isEmpty {
+            // Keep the existing newest-first ordering with a single publication.
+            items.insert(contentsOf: added.reversed(), at: 0)
             savePersistedFiles()
         }
         return added
@@ -603,7 +859,7 @@ public final class ShelfStore: ObservableObject {
 
     public func removeItem(id: UUID) {
         items.removeAll { $0.id == id }
-        thumbnailDataByID.removeValue(forKey: id)
+        thumbnails.removeObject(forKey: id as NSUUID)
         savePersistedFiles()
     }
 
@@ -681,12 +937,13 @@ public final class ShelfStore: ObservableObject {
 
     public func clearAll() {
         items.removeAll()
-        thumbnailDataByID.removeAll()
+        thumbnails.removeAllObjects()
         savePersistedFiles()
     }
 
     /// Internal QA snapshot loader (never persisted or exposed to production UI).
     internal func loadSnapshotItems(_ previewItems: [ShelfFileItem]) {
+        thumbnails.removeAllObjects()
         items = previewItems
     }
 
@@ -698,10 +955,11 @@ public final class ShelfStore: ObservableObject {
         }
         var restored: [ShelfFileItem] = []
         var validPaths: [String] = []
+        var seen = Set<URL>()
         for path in savedPaths {
             guard FileManager.default.fileExists(atPath: path) else { continue }
             let url = URL(fileURLWithPath: path).standardizedFileURL
-            guard !restored.contains(where: { $0.url == url }) else { continue }
+            guard seen.insert(url).inserted else { continue }
             let item = ShelfFileItem.from(url: url)
             restored.append(item)
             validPaths.append(url.path)
@@ -710,26 +968,12 @@ public final class ShelfStore: ObservableObject {
         if validPaths.count != savedPaths.count {
             UserDefaults.standard.set(validPaths, forKey: Self.persistedPathsKey)
         }
-        for item in restored {
-            scheduleThumbnailIfImage(item)
-        }
     }
 
     private func savePersistedFiles() {
         guard persistToDefaults else { return }
         let paths = items.map { $0.url.standardizedFileURL.path }
         UserDefaults.standard.set(paths, forKey: Self.persistedPathsKey)
-    }
-
-    private func scheduleThumbnailIfImage(_ item: ShelfFileItem) {
-        guard item.category == .image else { return }
-        let itemID = item.id
-        let url = item.url
-        Task { [weak self] in
-            guard let data = await ShelfThumbnailLoader.loadImageThumbnail(url: url) else { return }
-            guard let self, self.items.contains(where: { $0.id == itemID }) else { return }
-            self.thumbnailDataByID[itemID] = data
-        }
     }
 }
 

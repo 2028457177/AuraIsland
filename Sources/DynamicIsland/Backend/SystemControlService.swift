@@ -48,13 +48,49 @@ private final class KeepAwakeAssertionHolder: @unchecked Sendable {
 
 // MARK: - Pure Native CoreAudio System Volume Bridge (Zero AppleScript, Zero IPC Stalls)
 
-private struct SystemVolumeReading: Sendable {
+private struct SystemVolumeReading: Sendable, Equatable {
     let volume: Int
     let isMuted: Bool
 }
 
 private final class CoreAudioVolumeBridge: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.auraisland.system.coreaudio", qos: .userInitiated)
+    private var isListening: Bool = false
+    private var onStateChanged: (@Sendable (SystemVolumeReading) -> Void)?
+    private var systemListenerBlock: AudioObjectPropertyListenerBlock?
+    private var deviceListenerBlock: AudioObjectPropertyListenerBlock?
+    private var monitoredDeviceID: AudioDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    private var registeredDeviceAddresses: [AudioObjectPropertyAddress] = []
+    private var fallbackPollTimer: DispatchSourceTimer?
+    private var lastReportedReading: SystemVolumeReading?
+
+    func startListening(onChange: @escaping @Sendable (SystemVolumeReading) -> Void) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.removeAllListenersOnQueue()
+            self.onStateChanged = onChange
+            self.isListening = true
+            self.lastReportedReading = nil
+            self.installSystemDeviceListenerOnQueue()
+            if let deviceID = Self.defaultOutputDeviceID() {
+                self.installDeviceListenersOnQueue(for: deviceID)
+            } else {
+                self.updateFallbackPollTimerOnQueue(needed: true)
+            }
+            if let reading = Self.readCurrentOutputState() {
+                self.emitReadingOnQueue(reading)
+            }
+        }
+    }
+
+    func stopListening() {
+        queue.async {
+            self.removeAllListenersOnQueue()
+            self.onStateChanged = nil
+            self.lastReportedReading = nil
+            self.isListening = false
+        }
+    }
 
     func readVolume() async -> SystemVolumeReading? {
         await withCheckedContinuation { continuation in
@@ -67,7 +103,8 @@ private final class CoreAudioVolumeBridge: @unchecked Sendable {
     func writeVolume(_ value: Int) {
         let clamped = min(100, max(0, value))
         let scalar = Float32(clamped) / 100.0
-        queue.async {
+        queue.async { [weak self] in
+            self?.lastReportedReading = nil
             guard let deviceID = Self.defaultOutputDeviceID() else { return }
             _ = Self.setOutputVolumeScalar(scalar, on: deviceID)
             if clamped > 0 {
@@ -77,9 +114,169 @@ private final class CoreAudioVolumeBridge: @unchecked Sendable {
     }
 
     func writeMuted(_ muted: Bool) {
-        queue.async {
+        queue.async { [weak self] in
+            self?.lastReportedReading = nil
             guard let deviceID = Self.defaultOutputDeviceID() else { return }
             _ = Self.setOutputMuted(muted, on: deviceID)
+        }
+    }
+
+    // MARK: - CoreAudio Property Listeners (Executed Strictly on `queue`)
+
+    private func installSystemDeviceListenerOnQueue() {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self, self.isListening else { return }
+            self.handleDefaultOutputDeviceChangedOnQueue()
+        }
+        let status = AudioObjectAddPropertyListenerBlock(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            queue,
+            block
+        )
+        if status == noErr {
+            systemListenerBlock = block
+        }
+    }
+
+    private func emitReadingOnQueue(_ reading: SystemVolumeReading) {
+        guard lastReportedReading != reading else { return }
+        lastReportedReading = reading
+        onStateChanged?(reading)
+    }
+
+    private func installDeviceListenersOnQueue(for deviceID: AudioDeviceID) {
+        removeDeviceListenersOnQueue()
+        guard deviceID != kAudioObjectUnknown else {
+            updateFallbackPollTimerOnQueue(needed: true)
+            return
+        }
+
+        let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+            guard let self, self.isListening else { return }
+            if let reading = Self.readCurrentOutputState() {
+                self.emitReadingOnQueue(reading)
+            }
+        }
+
+        let candidateAddresses: [AudioObjectPropertyAddress] = [
+            AudioObjectPropertyAddress(
+                mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: 1
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyVolumeScalar,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: 2
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: kAudioObjectPropertyElementMain
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: 1
+            ),
+            AudioObjectPropertyAddress(
+                mSelector: kAudioDevicePropertyMute,
+                mScope: kAudioDevicePropertyScopeOutput,
+                mElement: 2
+            )
+        ]
+
+        var installed: [AudioObjectPropertyAddress] = []
+        for var address in candidateAddresses {
+            guard AudioObjectHasProperty(deviceID, &address) else { continue }
+            if AudioObjectAddPropertyListenerBlock(deviceID, &address, queue, block) == noErr {
+                installed.append(address)
+            }
+        }
+
+        if !installed.isEmpty {
+            monitoredDeviceID = deviceID
+            deviceListenerBlock = block
+            registeredDeviceAddresses = installed
+            updateFallbackPollTimerOnQueue(needed: false)
+        } else {
+            updateFallbackPollTimerOnQueue(needed: true)
+        }
+    }
+
+    private func handleDefaultOutputDeviceChangedOnQueue() {
+        lastReportedReading = nil
+        let nextDevice = Self.defaultOutputDeviceID() ?? AudioDeviceID(kAudioObjectUnknown)
+        if nextDevice != monitoredDeviceID {
+            installDeviceListenersOnQueue(for: nextDevice)
+        }
+        if let reading = Self.readCurrentOutputState() {
+            emitReadingOnQueue(reading)
+        }
+    }
+
+    private func updateFallbackPollTimerOnQueue(needed: Bool) {
+        if !needed {
+            fallbackPollTimer?.cancel()
+            fallbackPollTimer = nil
+            return
+        }
+        guard fallbackPollTimer == nil, isListening else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .seconds(15), repeating: .seconds(15), leeway: .seconds(2))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.isListening else { return }
+            if let reading = Self.readCurrentOutputState() {
+                self.emitReadingOnQueue(reading)
+            }
+        }
+        fallbackPollTimer = timer
+        timer.resume()
+    }
+
+    private func removeDeviceListenersOnQueue() {
+        if let block = deviceListenerBlock, monitoredDeviceID != kAudioObjectUnknown {
+            for var address in registeredDeviceAddresses {
+                _ = AudioObjectRemovePropertyListenerBlock(monitoredDeviceID, &address, queue, block)
+            }
+        }
+        registeredDeviceAddresses.removeAll()
+        deviceListenerBlock = nil
+        monitoredDeviceID = AudioDeviceID(kAudioObjectUnknown)
+    }
+
+    private func removeAllListenersOnQueue() {
+        updateFallbackPollTimerOnQueue(needed: false)
+        removeDeviceListenersOnQueue()
+        if let block = systemListenerBlock {
+            var address = AudioObjectPropertyAddress(
+                mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            _ = AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                queue,
+                block
+            )
+            systemListenerBlock = nil
         }
     }
 
@@ -189,6 +386,13 @@ private final class CoreAudioVolumeBridge: @unchecked Sendable {
             on: deviceID
         ) {
             return ch1Mute != 0
+        }
+        if let ch2Mute = getUInt32Property(
+            selector: kAudioDevicePropertyMute,
+            element: 2,
+            on: deviceID
+        ) {
+            return ch2Mute != 0
         }
         return nil
     }
@@ -306,43 +510,38 @@ public final class SystemControlService: ObservableObject {
     private let volumeBridge = CoreAudioVolumeBridge()
     private let assertionHolder = KeepAwakeAssertionHolder()
     private var volumeDebounceTask: Task<Void, Never>?
-    private var volumeSyncTask: Task<Void, Never>?
 
     public init() {}
 
     deinit {
         volumeDebounceTask?.cancel()
-        volumeSyncTask?.cancel()
+        volumeBridge.stopListening()
     }
 
     // MARK: - Lifecycle
 
     public func startMonitoring() {
         stopMonitoring()
-        refreshVolume()
-        volumeSyncTask = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 3_500_000_000)
-                guard !Task.isCancelled, let self else { break }
-                if self.volumeDebounceTask == nil {
-                    await self.pullVolume()
-                }
+        volumeBridge.startListening { [weak self] reading in
+            Task { @MainActor [weak self] in
+                self?.applyVolumeReading(reading)
             }
         }
     }
 
     public func stopMonitoring() {
-        volumeSyncTask?.cancel()
-        volumeSyncTask = nil
         volumeDebounceTask?.cancel()
         volumeDebounceTask = nil
+        volumeBridge.stopListening()
     }
 
     /// Always call on app exit to release any active IOKit Keep Awake power assertion cleanly.
     public func cleanup() {
         stopMonitoring()
         assertionHolder.release()
-        isKeepAwakeEnabled = false
+        if isKeepAwakeEnabled {
+            isKeepAwakeEnabled = false
+        }
     }
 
     // MARK: - Volume Control
@@ -371,7 +570,9 @@ public final class SystemControlService: ObservableObject {
 
     public func setVolume(_ value: Int) {
         let clamped = min(100, max(0, value))
-        volume = clamped
+        if volume != clamped {
+            volume = clamped
+        }
         if clamped > 0 && isMuted {
             isMuted = false
         }
@@ -402,14 +603,18 @@ public final class SystemControlService: ObservableObject {
     public func setKeepAwake(_ enabled: Bool, notify: Bool = true) {
         if enabled {
             let ok = assertionHolder.acquire()
-            isKeepAwakeEnabled = ok
+            if isKeepAwakeEnabled != ok {
+                isKeepAwakeEnabled = ok
+            }
             if ok && notify {
                 onKeepAwakeChanged?(true)
             }
         } else {
             assertionHolder.release()
             let wasEnabled = isKeepAwakeEnabled
-            isKeepAwakeEnabled = false
+            if isKeepAwakeEnabled {
+                isKeepAwakeEnabled = false
+            }
             if wasEnabled && notify {
                 onKeepAwakeChanged?(false)
             }
@@ -465,7 +670,17 @@ public final class SystemControlService: ObservableObject {
 
     private func pullVolume() async {
         guard let reading = await volumeBridge.readVolume() else { return }
-        volume = reading.volume
-        isMuted = reading.isMuted
+        applyVolumeReading(reading)
+    }
+
+    private func applyVolumeReading(_ reading: SystemVolumeReading) {
+        guard volumeDebounceTask == nil else { return }
+        guard volume != reading.volume || isMuted != reading.isMuted else { return }
+        if volume != reading.volume {
+            volume = reading.volume
+        }
+        if isMuted != reading.isMuted {
+            isMuted = reading.isMuted
+        }
     }
 }

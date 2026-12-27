@@ -4,7 +4,6 @@ import SwiftUI
 /// and frameless Apple/Braun transport controls.
 public struct MediaTabView: View {
     @ObservedObject public var store: IslandStateStore
-    @StateObject private var timelineState = MediaTimelineState()
 
     public init(store: IslandStateStore) {
         self.store = store
@@ -12,7 +11,6 @@ public struct MediaTabView: View {
 
     private var theme: IslandTheme { store.currentTheme }
     private var track: MediaTrack { store.media.currentTrack }
-    private var displayedProgress: Double { timelineState.dragScrubProgress ?? store.media.progress }
     private var isNotched: Bool { store.notchMetrics.hasNotch }
 
     public var body: some View {
@@ -26,10 +24,9 @@ public struct MediaTabView: View {
     // MARK: - Clean Silent Idle Empty State
 
     private var silentIdleEmptyState: some View {
-        let installedApps = Array(store.media.installedMusicApps.prefix(3))
+        let installedApps = store.media.installedMusicApps.prefix(3)
         // Use the existing system sample, so changing scenes needs no new timer.
-        let hour = Calendar.current.component(.hour, from: store.metrics.current.timestamp)
-        let isDay = (6..<18).contains(hour)
+        let isDay = store.metrics.current.isDaylight
 
         return VStack(alignment: .leading, spacing: isNotched ? 18 : 12) {
             VStack(alignment: .leading, spacing: 5) {
@@ -152,7 +149,7 @@ public struct MediaTabView: View {
                         .padding(.top, 2)
                     }
 
-                    scrubberBar
+                    MediaScrubberBar(store: store, media: store.media, track: track, theme: theme)
                 }
             }
 
@@ -160,131 +157,6 @@ public struct MediaTabView: View {
         }
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-    }
-
-    private var scrubberBar: some View {
-        let canScrub = track.source.supportsAppleScriptMetadata && track.duration > 1
-        let liveElapsed: String = {
-            guard canScrub else { return store.media.isPlaying ? "正在播放" : "已暂停" }
-            if let scrub = timelineState.dragScrubProgress {
-                return Self.formatDuration(scrub * track.duration)
-            }
-            return store.media.formattedElapsed
-        }()
-        let liveRemaining: String = {
-            guard canScrub else { return track.source.rawValue }
-            if let scrub = timelineState.dragScrubProgress {
-                let rem = max(0, track.duration * (1.0 - scrub))
-                return "-\(Self.formatDuration(rem))"
-            }
-            return store.media.formattedRemaining
-        }()
-
-        return VStack(spacing: 4.5) {
-            GeometryReader { proxy in
-                let width = max(1, proxy.size.width)
-                let fillWidth = width * displayedProgress
-                let preview = canScrub ? (timelineState.dragScrubProgress ?? timelineState.hoverProgress) : nil
-                let isActive = preview != nil
-                let trackHeight: CGFloat = isActive ? 6.0 : 4.0
-
-                ZStack(alignment: .leading) {
-                    Capsule(style: .continuous)
-                        .fill(theme.controlTrackFill)
-                        .frame(height: trackHeight)
-
-                    if canScrub {
-                        Capsule(style: .continuous)
-                            .fill(theme.horizontalAccentGradient)
-                            .frame(width: fillWidth, height: trackHeight)
-                            .shadow(color: theme.primaryAccent.opacity(isActive ? 0.45 : (0.28 * theme.haloOpacityScale)), radius: isActive ? 5 : 3.5, x: 0, y: 0)
-
-                        let knobSize: CGFloat = isActive ? 11.0 : 7.0
-                        Circle()
-                            .fill(theme.textPrimary)
-                            .frame(width: knobSize, height: knobSize)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(theme.primaryAccent.opacity(isActive ? 0.55 : 0.0), lineWidth: 1.0)
-                            )
-                            .shadow(color: Color.black.opacity(0.45), radius: 2.5, x: 0, y: 1)
-                            .offset(x: min(width - knobSize, max(0, fillWidth - knobSize * 0.5)))
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-                .animation(IslandPhysics.microSpring, value: isActive)
-                .overlay(alignment: .topLeading) {
-                    if let preview {
-                        let x = width * preview
-                        let inset = min(width / 2, 74)
-                        if timelineState.dragScrubProgress == nil {
-                            Circle()
-                                .fill(theme.textPrimary.opacity(0.85))
-                                .frame(width: 5, height: 5)
-                                .position(x: x, y: 7)
-                                .allowsHitTesting(false)
-                        }
-                        Text(Self.formatDuration(preview * track.duration))
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(theme.primaryButtonForeground)
-                            .padding(.horizontal, 6)
-                            .frame(height: 15)
-                            .background(theme.primaryButtonGradient, in: Capsule())
-                            .fixedSize()
-                            .position(x: min(width - inset, max(inset, x)), y: 25)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onContinuousHover { phase in
-                    if case .active(let point) = phase, canScrub, store.mode == .expanded {
-                        timelineState.hoverProgress = min(1, max(0, point.x / width))
-                    } else {
-                        timelineState.hoverProgress = nil
-                    }
-                }
-                .gesture(
-                    DragGesture(minimumDistance: 0)
-                        .onChanged { value in
-                            guard canScrub, store.mode == .expanded else { return }
-                            let fraction = min(1.0, max(0.0, value.location.x / width))
-                            timelineState.dragScrubProgress = fraction
-                        }
-                        .onEnded { value in
-                            guard timelineState.dragScrubProgress != nil else { return }
-                            defer { timelineState.dragScrubProgress = nil }
-                            guard canScrub, store.mode == .expanded else { return }
-                            let fraction = min(1.0, max(0.0, value.location.x / width))
-                            store.media.seek(toProgress: fraction)
-                        }
-                )
-            }
-            .frame(height: 14)
-            .onChange(of: store.mode) { timelineState.reset() }
-            .onChange(of: track.id) { timelineState.reset() }
-            .onDisappear { timelineState.reset() }
-
-            HStack {
-                Text(liveElapsed)
-                    .font(IslandTypography.monoMicro)
-                    .foregroundStyle(timelineState.dragScrubProgress != nil ? theme.textPrimary : theme.textSecondary)
-                    .islandTabularNumbers()
-
-                Spacer()
-
-                Text(liveRemaining)
-                    .font(IslandTypography.monoMicro)
-                    .foregroundStyle(theme.textTertiary)
-                    .islandTabularNumbers()
-            }
-        }
-    }
-
-    private static func formatDuration(_ seconds: TimeInterval) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        let mins = total / 60
-        let secs = total % 60
-        return String(format: "%d:%02d", mins, secs)
     }
 
     private var transportRow: some View {
@@ -389,11 +261,148 @@ private struct MediaSkipButton: View {
         }
         .buttonStyle(IslandPressButtonStyle())
         .onHover { hovering in
+            guard hoverState.isHovered != hovering else { return }
             withAnimation(IslandPhysics.microSpring) {
                 hoverState.isHovered = hovering
             }
         }
         .help(helpText)
+    }
+}
+
+/// Isolated scrubber bar so hover/drag updates never invalidate sibling artwork, visualizer, or transport views.
+private struct MediaScrubberBar: View {
+    @ObservedObject var store: IslandStateStore
+    @ObservedObject var media: MediaMonitor
+    let track: MediaTrack
+    let theme: IslandTheme
+    @StateObject private var timelineState = MediaTimelineState()
+
+    private var displayedProgress: Double { timelineState.dragScrubProgress ?? media.progress }
+
+    var body: some View {
+        let canScrub = track.source.supportsAppleScriptMetadata && track.duration > 1
+        let liveElapsed: String = {
+            guard canScrub else { return media.isPlaying ? "正在播放" : "已暂停" }
+            if let scrub = timelineState.dragScrubProgress {
+                return Self.formatDuration(scrub * track.duration)
+            }
+            return media.formattedElapsed
+        }()
+        let liveRemaining: String = {
+            guard canScrub else { return track.source.rawValue }
+            if let scrub = timelineState.dragScrubProgress {
+                let rem = max(0, track.duration * (1.0 - scrub))
+                return "-\(Self.formatDuration(rem))"
+            }
+            return media.formattedRemaining
+        }()
+
+        VStack(spacing: 4.5) {
+            GeometryReader { proxy in
+                let width = max(1, proxy.size.width)
+                let fillWidth = width * displayedProgress
+                let preview = canScrub ? (timelineState.dragScrubProgress ?? timelineState.hoverProgress) : nil
+                let isActive = preview != nil
+                let trackHeight: CGFloat = isActive ? 6.0 : 4.0
+
+                ZStack(alignment: .leading) {
+                    Capsule(style: .continuous)
+                        .fill(theme.controlTrackFill)
+                        .frame(height: trackHeight)
+
+                    if canScrub {
+                        Capsule(style: .continuous)
+                            .fill(theme.horizontalAccentGradient)
+                            .frame(width: fillWidth, height: trackHeight)
+                            .shadow(color: theme.primaryAccent.opacity(isActive ? 0.45 : (0.28 * theme.haloOpacityScale)), radius: isActive ? 5 : 3.5, x: 0, y: 0)
+
+                        let knobSize: CGFloat = isActive ? 11.0 : 7.0
+                        Circle()
+                            .fill(theme.textPrimary)
+                            .frame(width: knobSize, height: knobSize)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(theme.primaryAccent.opacity(isActive ? 0.55 : 0.0), lineWidth: 1.0)
+                            )
+                            .shadow(color: Color.black.opacity(0.45), radius: 2.5, x: 0, y: 1)
+                            .offset(x: min(width - knobSize, max(0, fillWidth - knobSize * 0.5)))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .animation(IslandPhysics.microSpring, value: isActive)
+                .overlay(alignment: .topLeading) {
+                    if let preview {
+                        let x = width * preview
+                        let inset = min(width / 2, 74)
+                        if timelineState.dragScrubProgress == nil {
+                            Circle()
+                                .fill(theme.textPrimary.opacity(0.85))
+                                .frame(width: 5, height: 5)
+                                .position(x: x, y: 7)
+                                .allowsHitTesting(false)
+                        }
+                        Text(Self.formatDuration(preview * track.duration))
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(theme.primaryButtonForeground)
+                            .padding(.horizontal, 6)
+                            .frame(height: 15)
+                            .background(theme.primaryButtonGradient, in: Capsule())
+                            .fixedSize()
+                            .position(x: min(width - inset, max(inset, x)), y: 25)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let point) = phase, canScrub, store.mode == .expanded {
+                        timelineState.setHoverProgress(min(1, max(0, point.x / width)))
+                    } else {
+                        timelineState.setHoverProgress(nil)
+                    }
+                }
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { value in
+                            guard canScrub, store.mode == .expanded else { return }
+                            let fraction = min(1.0, max(0.0, value.location.x / width))
+                            timelineState.setDragScrubProgress(fraction)
+                        }
+                        .onEnded { value in
+                            guard timelineState.dragScrubProgress != nil else { return }
+                            defer { timelineState.setDragScrubProgress(nil) }
+                            guard canScrub, store.mode == .expanded else { return }
+                            let fraction = min(1.0, max(0.0, value.location.x / width))
+                            media.seek(toProgress: fraction)
+                        }
+                )
+            }
+            .frame(height: 14)
+            .onChange(of: store.mode) { timelineState.reset() }
+            .onChange(of: track.id) { timelineState.reset() }
+            .onDisappear { timelineState.reset() }
+
+            HStack {
+                Text(liveElapsed)
+                    .font(IslandTypography.monoMicro)
+                    .foregroundStyle(timelineState.dragScrubProgress != nil ? theme.textPrimary : theme.textSecondary)
+                    .islandTabularNumbers()
+
+                Spacer()
+
+                Text(liveRemaining)
+                    .font(IslandTypography.monoMicro)
+                    .foregroundStyle(theme.textTertiary)
+                    .islandTabularNumbers()
+            }
+        }
+    }
+
+    private static func formatDuration(_ seconds: TimeInterval) -> String {
+        let total = max(0, Int(seconds.rounded()))
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", mins, secs)
     }
 }
 
@@ -407,8 +416,30 @@ private final class MediaTimelineState: ObservableObject {
     @Published var hoverProgress: Double?
     @Published var dragScrubProgress: Double?
 
+    func setHoverProgress(_ value: Double?) {
+        switch (hoverProgress, value) {
+        case (nil, nil):
+            return
+        case let (old?, new?) where abs(old - new) < 0.002:
+            return
+        default:
+            hoverProgress = value
+        }
+    }
+
+    func setDragScrubProgress(_ value: Double?) {
+        switch (dragScrubProgress, value) {
+        case (nil, nil):
+            return
+        case let (old?, new?) where abs(old - new) < 0.001:
+            return
+        default:
+            dragScrubProgress = value
+        }
+    }
+
     func reset() {
-        hoverProgress = nil
-        dragScrubProgress = nil
+        if hoverProgress != nil { hoverProgress = nil }
+        if dragScrubProgress != nil { dragScrubProgress = nil }
     }
 }

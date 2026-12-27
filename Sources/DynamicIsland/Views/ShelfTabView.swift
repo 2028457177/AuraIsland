@@ -211,7 +211,7 @@ public struct ShelfTabView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     } else {
                         ScrollView(.vertical, showsIndicators: false) {
-                            VStack(spacing: rowSpacing) {
+                            LazyVStack(spacing: rowSpacing) {
                                 ForEach(shelf.items) { item in
                                     shelfRow(item: item, rowHeight: rowHeight)
                                 }
@@ -507,6 +507,79 @@ private final class MultiFileDragSourceNSView: NSView, NSDraggingSource {
 
 // MARK: - Shelf File Row (Clean, Uncluttered, Frameless Actions at Rest)
 
+private struct ShelfThumbnail: View {
+    let item: ShelfFileItem
+    let shelf: ShelfStore
+    let theme: IslandTheme
+    let categoryTint: Color
+    let isSnapshot: Bool
+    @StateObject private var state = ThumbnailState()
+
+    var body: some View {
+        // Anchor the task to a stable container, independent of which
+        // placeholder, Finder icon or thumbnail is currently presented.
+        ZStack { content }
+            .task(id: item.id) {
+                guard !isSnapshot, !Task.isCancelled else { return }
+                let thumbnail = await shelf.thumbnail(for: item)
+                guard !Task.isCancelled else { return }
+                if let thumbnail {
+                    state.thumbnail = thumbnail
+                } else if FileManager.default.fileExists(atPath: item.url.path) {
+                    let icon = NSWorkspace.shared.icon(forFile: item.url.path)
+                    icon.size = NSSize(width: 32, height: 32)
+                    state.icon = icon
+                }
+            }
+            .onDisappear {
+                state.thumbnail = nil
+                state.icon = nil
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        let r = 6.5 * theme.cardRadiusScale
+
+        if let image = state.thumbnail {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 26, height: 26)
+                .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: r, style: .continuous)
+                        .strokeBorder(theme.hairlineMedium, lineWidth: 0.6)
+                )
+        } else if let image = state.icon {
+            ZStack {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(theme.cardFill)
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 19, height: 19)
+            }
+            .frame(width: 26, height: 26)
+        } else {
+            ZStack {
+                RoundedRectangle(cornerRadius: r, style: .continuous)
+                    .fill(categoryTint.opacity(0.14))
+                Image(systemName: item.symbolName)
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(categoryTint)
+            }
+            .frame(width: 26, height: 26)
+        }
+    }
+}
+
+@MainActor
+private final class ThumbnailState: ObservableObject {
+    @Published var thumbnail: NSImage?
+    @Published var icon: NSImage?
+}
+
 private struct ShelfFileRowView: View {
     let item: ShelfFileItem
     @ObservedObject var store: IslandStateStore
@@ -563,7 +636,8 @@ private struct ShelfFileRowView: View {
             .buttonStyle(IslandPressButtonStyle(pressScaleIntensity: 0.08))
             .help(isSelected ? "取消勾选" : "勾选用于批量发送/复制")
 
-            fileThumbnailView
+            ShelfThumbnail(item: item, shelf: store.shelf, theme: theme,
+                           categoryTint: categoryTint, isSnapshot: store.isSnapshotMode)
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(item.name)
@@ -634,44 +708,6 @@ private struct ShelfFileRowView: View {
             }
         } else {
             rowContent
-        }
-    }
-
-    @ViewBuilder
-    private var fileThumbnailView: some View {
-        let hasThumb = store.shelf.hasRealThumbnail(for: item)
-        let realExists = !store.isSnapshotMode && FileManager.default.fileExists(atPath: item.url.path)
-        let r = 6.5 * theme.cardRadiusScale
-
-        if hasThumb {
-            Image(nsImage: store.shelf.iconImage(for: item))
-                .resizable()
-                .scaledToFill()
-                .frame(width: 26, height: 26)
-                .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: r, style: .continuous)
-                        .strokeBorder(theme.hairlineMedium, lineWidth: 0.6)
-                )
-        } else if realExists {
-            ZStack {
-                RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .fill(theme.cardFill)
-                Image(nsImage: store.shelf.iconImage(for: item))
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 19, height: 19)
-            }
-            .frame(width: 26, height: 26)
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .fill(categoryTint.opacity(0.14))
-                Image(systemName: item.symbolName)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(categoryTint)
-            }
-            .frame(width: 26, height: 26)
         }
     }
 

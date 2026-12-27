@@ -203,6 +203,15 @@ public final class IslandStateStore: ObservableObject {
     @Published public var mode: IslandMode = .collapsed {
         didSet {
             if mode != .expanded { tabSwipe.reset() }
+            guard mode != oldValue else { return }
+            if mode == .expanded {
+                lastForwardedBattery = ForwardedBatterySummary(from: metrics.current.battery)
+                if !isSnapshotMode && areServicesRunning && activeTab == .system {
+                    systemControl.refreshVolume()
+                }
+            }
+            updateProgressVisibility()
+            updateMetricsSamplingCadence()
         }
     }
     @Published public var activeTab: IslandTab = .media {
@@ -210,12 +219,21 @@ public final class IslandStateStore: ObservableObject {
             guard activeTab != oldValue else { return }
             tabDirection = activeTab.order > oldValue.order ? 1 : -1
             tabSwipe.reset()
+            if !isSnapshotMode && areServicesRunning && mode == .expanded && activeTab == .system {
+                systemControl.refreshVolume()
+            }
+            updateProgressVisibility()
+            updateMetricsSamplingCadence()
         }
     }
     @Published public var transientHUD: TransientHUDItem? = nil
     @Published public var isHovering: Bool = false
     @Published public var isPinned: Bool = false
-    @Published public var isDraggingFile: Bool = false
+    @Published public var isDraggingFile: Bool = false {
+        didSet {
+            if isDraggingFile != oldValue { updateProgressVisibility() }
+        }
+    }
     @Published public var isEditingTodo: Bool = false
     @Published public var isThemePickerOpen: Bool = false
     @Published public var currentTheme: IslandTheme {
@@ -244,7 +262,34 @@ public final class IslandStateStore: ObservableObject {
     public let shelf: ShelfStore
     public let systemControl: SystemControlService
 
+    private struct ForwardedBatterySummary: Equatable {
+        var hasBattery: Bool
+        var percentage: Int
+        var isCharging: Bool
+
+        init(from battery: BatteryStatus) {
+            self.hasBattery = battery.hasBattery
+            self.percentage = battery.percentage
+            self.isCharging = battery.isCharging
+        }
+    }
+
+    private struct ForwardedSystemControlSummary: Equatable {
+        var isKeepAwakeEnabled: Bool
+        var isCapturingScreenshot: Bool
+
+        @MainActor
+        init(from control: SystemControlService) {
+            self.isKeepAwakeEnabled = control.isKeepAwakeEnabled
+            self.isCapturingScreenshot = control.isCapturingScreenshot
+        }
+    }
+
     private var cancellables: Set<AnyCancellable> = []
+    private var areServicesRunning: Bool = false
+    private var currentMetricsInterval: TimeInterval?
+    private var lastForwardedBattery: ForwardedBatterySummary
+    private var lastForwardedSystemControl: ForwardedSystemControlSummary
     private var hoverEnterTask: Task<Void, Never>?
     private var hoverExitTask: Task<Void, Never>?
     private var hudDismissTask: Task<Void, Never>?
@@ -288,6 +333,10 @@ public final class IslandStateStore: ObservableObject {
         self.shelf = ShelfStore(persistToDefaults: !isSnapshotMode)
         self.systemControl = SystemControlService()
 
+        self.lastForwardedBattery = ForwardedBatterySummary(from: self.metrics.current.battery)
+        self.lastForwardedSystemControl = ForwardedSystemControlSummary(from: self.systemControl)
+
+        updateProgressVisibility()
         bindChildObservables()
         wireServiceCallbacks()
     }
@@ -387,16 +436,42 @@ public final class IslandStateStore: ObservableObject {
 
     public func startServices() {
         guard !isSnapshotMode else { return }
+        areServicesRunning = true
+        currentMetricsInterval = nil
         media.startMonitoring()
-        metrics.startMonitoring(interval: 1.5)
+        updateMetricsSamplingCadence()
         systemControl.startMonitoring()
         refreshLaunchAtLoginStatus()
     }
 
     public func stopServices() {
+        areServicesRunning = false
+        currentMetricsInterval = nil
         media.stopMonitoring()
         metrics.stopMonitoring()
         systemControl.cleanup()
+    }
+
+    // Only the music scrubber and Peek transport display elapsed time.
+    private func updateProgressVisibility() {
+        media.setProgressVisible(
+            (mode == .expanded && activeTab == .media) || (mode == .peek && !isDraggingFile)
+        )
+    }
+
+    private func updateMetricsSamplingCadence() {
+        guard !isSnapshotMode, areServicesRunning else { return }
+        let targetInterval: TimeInterval
+        if mode == .expanded && activeTab == .system {
+            targetInterval = 1.5
+        } else if mode == .expanded {
+            targetInterval = 6.0
+        } else {
+            targetInterval = 15.0
+        }
+        guard currentMetricsInterval != targetInterval else { return }
+        currentMetricsInterval = targetInterval
+        metrics.startMonitoring(interval: targetInterval)
     }
 
     // MARK: - Navigation & Mode Actions
@@ -843,25 +918,88 @@ public final class IslandStateStore: ObservableObject {
     // MARK: - Internal Wiring
 
     private func bindChildObservables() {
-        media.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+        // Keep metadata, transport and launcher changes in the shared view tree.
+        // Elapsed time is observed by the two transport views only.
+        media.$currentTrack.dropFirst().map { _ in () }
+            .merge(with: media.$isPlaying.dropFirst().map { _ in () },
+                   media.$hasActiveTrack.dropFirst().map { _ in () },
+                   media.$installedMusicApps.dropFirst().map { _ in () })
+            .sink { [weak self] in self?.objectWillChange.send() }
             .store(in: &cancellables)
 
-        metrics.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+        // The system page observes telemetry directly. Only battery changes
+        // affect the header. Keep the idle coast in sync across dawn and dusk.
+        metrics.$current
+            .dropFirst()
+            .sink { [weak self] snapshot in
+                guard let self, self.mode == .expanded else { return }
+                let summary = ForwardedBatterySummary(from: snapshot.battery)
+                let batteryChanged = summary != self.lastForwardedBattery
+                self.lastForwardedBattery = summary
+                let coastVisible = self.activeTab == .media && !self.media.hasActiveTrack
+                if batteryChanged || (coastVisible && snapshot.isDaylight != self.metrics.current.isDaylight) {
+                    self.objectWillChange.send()
+                }
+            }
             .store(in: &cancellables)
 
+        // Todo: pending count badge in Peek and full task list in Expanded Todo tab.
         todo.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.mode == .peek || (self.mode == .expanded && self.activeTab == .todo) {
+                    self.objectWillChange.send()
+                }
+            }
             .store(in: &cancellables)
 
+        // Shelf: full updates (including async image thumbnail hydration) on Expanded Shelf tab;
+        // item list changes (`items`) forwarded in all other states for collapsed wings, `hasCollapsedActivity`, and Peek badge.
         shelf.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.mode == .expanded && self.activeTab == .shelf {
+                    self.objectWillChange.send()
+                }
+            }
             .store(in: &cancellables)
 
-        systemControl.objectWillChange
-            .sink { [weak self] _ in self?.objectWillChange.send() }
+        shelf.$items
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                guard !(self.mode == .expanded && self.activeTab == .shelf) else { return }
+                self.objectWillChange.send()
+            }
             .store(in: &cancellables)
+
+        // Volume and mute are local to the system tab.
+        systemControl.$isKeepAwakeEnabled
+            .dropFirst()
+            .sink { [weak self] enabled in
+                guard let self else { return }
+                var next = self.lastForwardedSystemControl
+                next.isKeepAwakeEnabled = enabled
+                self.forwardSystemControlSummaryIfNeeded(next)
+            }
+            .store(in: &cancellables)
+
+        systemControl.$isCapturingScreenshot
+            .dropFirst()
+            .sink { [weak self] capturing in
+                guard let self else { return }
+                var next = self.lastForwardedSystemControl
+                next.isCapturingScreenshot = capturing
+                self.forwardSystemControlSummaryIfNeeded(next)
+            }
+            .store(in: &cancellables)
+    }
+
+    private func forwardSystemControlSummaryIfNeeded(_ next: ForwardedSystemControlSummary) {
+        guard next != lastForwardedSystemControl else { return }
+        lastForwardedSystemControl = next
+        objectWillChange.send()
     }
 
     private func wireServiceCallbacks() {

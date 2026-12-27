@@ -3,16 +3,18 @@ import SwiftUI
 /// Compact transport controls during playback and one-click tab shortcuts at rest.
 public struct PeekIslandView: View {
     @ObservedObject public var store: IslandStateStore
+    @ObservedObject private var media: MediaMonitor
     public let dimensions: IslandDimensions
 
     public init(store: IslandStateStore, dimensions: IslandDimensions? = nil) {
         self.store = store
+        self.media = store.media
         self.dimensions = dimensions ?? store.currentDimensions
     }
 
     private var theme: IslandTheme { store.currentTheme }
-    private var track: MediaTrack { store.media.currentTrack }
-    private var hasActiveMedia: Bool { store.media.hasActiveTrack }
+    private var track: MediaTrack { media.currentTrack }
+    private var hasActiveMedia: Bool { media.hasActiveTrack }
     private var notched: Bool { store.notchMetrics.hasNotch }
     private var hasDuration: Bool { track.source.supportsAppleScriptMetadata && track.duration > 1 }
 
@@ -44,14 +46,14 @@ public struct PeekIslandView: View {
             HStack(spacing: 5) {
                 if hasActiveMedia {
                     AudioVisualizerView(
-                        isPlaying: store.media.isPlaying, colors: theme.accentColors,
+                        isPlaying: media.isPlaying, colors: theme.accentColors,
                         style: .compact, bpm: track.bpmHint, seed: track.palette.seed,
                         isPausedTimeline: store.isSnapshotMode || store.mode != .peek,
                         staticPhase: store.isSnapshotMode ? 2.85 : nil,
                         usesSegmentedBars: theme.usesSegmentedBars
                     )
                     .frame(width: 21, height: 14)
-                    Text(store.media.isPlaying ? "播放中" : "已暂停")
+                    Text(media.isPlaying ? "播放中" : "已暂停")
                 } else {
                     Image(systemName: "square.grid.2x2.fill")
                         .foregroundStyle(theme.primaryAccent)
@@ -118,7 +120,7 @@ public struct PeekIslandView: View {
         HStack(spacing: 10) {
             ProceduralArtworkView(
                 track: track, size: notched ? 44 : 36, cornerRadius: IslandRadius.small,
-                isPlaying: store.media.isPlaying, theme: theme
+                isPlaying: media.isPlaying, theme: theme
             )
             VStack(alignment: .leading, spacing: 3) {
                 Text(track.title)
@@ -134,7 +136,7 @@ public struct PeekIslandView: View {
                             .lineLimit(1)
                     }
                     if hasDuration {
-                        Text(store.media.formattedRemaining)
+                        Text(media.formattedRemaining)
                             .font(IslandTypography.monoMicro)
                             .islandTabularNumbers()
                             .foregroundStyle(theme.secondaryAccent)
@@ -145,23 +147,23 @@ public struct PeekIslandView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             HStack(spacing: 5) {
-                transportButton(symbol: "backward.fill", title: "上一曲") { store.media.previousTrack() }
+                transportButton(symbol: "backward.fill", title: "上一曲") { media.previousTrack() }
                 Button {
-                    store.media.togglePlayPause()
+                    media.togglePlayPause()
                 } label: {
                     ZStack {
                         if hasDuration {
                             Circle().strokeBorder(theme.controlTrackFill, lineWidth: 2)
-                            Circle().inset(by: 1).trim(from: 0, to: store.media.progress)
+                            Circle().inset(by: 1).trim(from: 0, to: media.progress)
                                 .stroke(theme.accentGradient, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                                 .rotationEffect(.degrees(-90))
                         }
-                        Image(systemName: store.media.isPlaying ? "pause.fill" : "play.fill")
+                        Image(systemName: media.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(theme.primaryButtonForeground)
                             .contentTransition(.symbolEffect(.replace))
-                            .animation(IslandPhysics.microSpring, value: store.media.isPlaying)
-                            .offset(x: store.media.isPlaying ? 0 : 0.8)
+                            .animation(IslandPhysics.microSpring, value: media.isPlaying)
+                            .offset(x: media.isPlaying ? 0 : 0.8)
                             .frame(width: 28, height: 28)
                             .background(theme.primaryButtonGradient, in: Circle())
                     }
@@ -169,9 +171,9 @@ public struct PeekIslandView: View {
                     .contentShape(Circle())
                 }
                 .buttonStyle(IslandPressButtonStyle())
-                .accessibilityLabel(store.media.isPlaying ? "暂停" : "播放")
-                .help(store.media.isPlaying ? "暂停" : "播放")
-                transportButton(symbol: "forward.fill", title: "下一曲") { store.media.nextTrack() }
+                .accessibilityLabel(media.isPlaying ? "暂停" : "播放")
+                .help(media.isPlaying ? "暂停" : "播放")
+                transportButton(symbol: "forward.fill", title: "下一曲") { media.nextTrack() }
                 transportButton(symbol: "chevron.down", title: "展开音乐") { store.expand(to: .media) }
             }
         }
