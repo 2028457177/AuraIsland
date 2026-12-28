@@ -1,8 +1,8 @@
 # AuraIsland
 
-**An ultra-lightweight, pure native macOS Dynamic Island engineered in SwiftUI & AppKit — zero third-party dependencies, `~0.0%` idle CPU, `0–1/s` idle wakeups, `~34 MB` memory, and 120fps zero-flicker hardware-notch morphing.**
+**An ultra-lightweight, pure native macOS Dynamic Island engineered in SwiftUI & AppKit — zero third-party dependencies, `0.0%` idle CPU, `0 /s` steady idle wakeups, `~16 MB` cold-idle memory (`3` threads), E-Core adaptive audio spectrum, Low Power Mode support, and 120fps zero-flicker hardware-notch morphing.**
 
-一款追求极致轻量与低功耗的纯原生 **SwiftUI + AppKit** macOS 刘海屏灵动岛应用（零第三方依赖），在 Apple Silicon MacBook 上实测**静置 CPU `~0.0%`、唤醒 `0–1/s`、内存 `~34 MB`**；同时内置 **6 套材质、光影、圆角与仪表风格联动的工业级主题**（默认 **液态钛银 · Titanium Glass**），并自动兼容无刘海外接显示器。
+一款追求极致轻量、低功耗与高颜值的纯原生 **SwiftUI + AppKit** macOS 刘海屏灵动岛应用（零第三方依赖），集成**实时音乐播控与音频波形、待办清单、文件暂存台与隔空投送、系统监控与快捷控制**四大功能舱；在 Apple Silicon MacBook 上实测**静置 CPU `0.0%`、稳态唤醒 `0 /s`、冷启动内存 `~16 MB`（仅 3 线程）**，不阻挡音乐播放器进入 App Nap，息屏/锁屏全链路挂起；内置 **6 套材质、光影、圆角与仪表风格联动的工业级主题**（默认 **液态钛银 · Titanium Glass**），并自动兼容无刘海外接显示器。
 
 ---
 
@@ -12,10 +12,10 @@
 
 | 指标（Apple Silicon macOS 实测） | 静置收起态 | 音乐播放收起态 | 架构实现 |
 | :--- | :---: | :---: | :--- |
-| **CPU 占用** | **`0.0%`** | **`~0.8%–1.2%`** | 零空闲 `TimelineView`、零空转定时器、按需唤醒 |
-| **空闲唤醒 (`IDLEW`)** | **`0–1 /s`** | **`2–4 /s`** | 事件驱动推送替代高频轮询、Timer Coalescing |
-| **内存占用 (`MEM`)** | **`~34 MB`** | **`~35 MB`** | 有界 LRU 降采样封面/缩略图缓存、零第三方框架 |
-| **息屏 / 锁屏功耗** | **`0` 后台任务** | **全链路挂起** | 监听息屏与锁屏事件，自动暂停音频 Tap、轮询与采样 |
+| **CPU 占用** | **`0.0%`** | **`~0.5%–0.9%`** | 零空闲 `TimelineView`、零空转定时器、按需唤醒 |
+| **空闲唤醒 (`IDLEW`)** | **`0 /s`** *(稳态)* | **`1–2 /s`** | 事件驱动推送、暂停零轮询（放行播放器 App Nap）、Timer Coalescing |
+| **内存 / 线程 (`MEM` / `#TH`)** | **`~16 MB` / `3` 线程** *(冷静置)* | **`~30–35 MB`** | 单份有界 LRU 降采样封面缓存、CoreAudio 按需挂载、零第三方框架 |
+| **低电量 & 息屏 / 锁屏** | **`0` 后台任务** | **自动降档 / 全链路挂起** | 低电量自动降频 `12 Hz` 单路 FFT 关阴影；息屏/锁屏全链路挂起 6 大子系统 |
 
 ### 关键工程优化
 
