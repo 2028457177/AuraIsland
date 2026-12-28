@@ -3,7 +3,6 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import SwiftUI
-import UniformTypeIdentifiers
 
 // MARK: - Supported Native Media Players
 
@@ -179,36 +178,35 @@ public struct ArtworkPalette: Sendable, Equatable {
     }
 }
 
-// MARK: - Bounded LRU Artwork Image Cache (Downsampled to <= 256px)
+// MARK: - Bounded LRU Artwork Image Cache (Downsampled to <= 256px, Direct NSImage Storage)
 
 private final class MediaArtworkImageCache: @unchecked Sendable {
     static let shared = MediaArtworkImageCache()
     private static let maxCachedImages = 8
     private static let maxPixelDimension: CGFloat = 256
 
-    private struct CacheKey: Hashable {
-        let trackID: String
-        let byteCount: Int
-        let sampleHash: UInt64
+    private let lock = NSLock()
+    private var images: [String: NSImage] = [:]
+    private var lruOrder: [String] = []
+
+    func hasImage(forTrackID trackID: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return images[trackID] != nil
     }
 
-    private let lock = NSLock()
-    private var images: [CacheKey: NSImage] = [:]
-    private var lruOrder: [CacheKey] = []
-
-    func image(forTrackID trackID: String, data: Data) -> NSImage? {
-        guard !data.isEmpty else { return nil }
-        let key = makeKey(trackID: trackID, data: data)
-
+    func image(forTrackID trackID: String, fallbackData: Data? = nil) -> NSImage? {
         lock.lock()
-        if let cached = images[key] {
-            touchLocked(key)
+        if let cached = images[trackID] {
+            touchLocked(trackID)
             lock.unlock()
             return cached
         }
         lock.unlock()
 
-        guard let cgImage = Self.decodeDownsampledCGImage(from: data, maxPixelDimension: Self.maxPixelDimension) else {
+        guard let fallbackData, !fallbackData.isEmpty,
+              let cgImage = Self.decodeDownsampledCGImage(from: fallbackData, maxPixelDimension: Self.maxPixelDimension)
+        else {
             return nil
         }
         let decoded = NSImage(
@@ -217,62 +215,38 @@ private final class MediaArtworkImageCache: @unchecked Sendable {
         )
 
         lock.lock()
-        storeLocked(decoded, for: key)
+        storeLocked(decoded, for: trackID)
         lock.unlock()
         return decoded
     }
 
     @discardableResult
-    func decodeAndCache(trackID: String, rawData: Data) -> Data? {
+    func decodeAndStore(trackID: String, rawData: Data) -> Bool {
         guard !rawData.isEmpty,
               let cgImage = Self.decodeDownsampledCGImage(from: rawData, maxPixelDimension: Self.maxPixelDimension)
         else {
-            return nil
+            return false
         }
 
-        guard let compactData = Self.encodeCompactData(from: cgImage) else { return nil }
         let decoded = NSImage(
             cgImage: cgImage,
             size: NSSize(width: cgImage.width, height: cgImage.height)
         )
-        let key = makeKey(trackID: trackID, data: compactData)
 
         lock.lock()
-        storeLocked(decoded, for: key)
+        storeLocked(decoded, for: trackID)
         lock.unlock()
-
-        return compactData
+        return true
     }
 
-    private func makeKey(trackID: String, data: Data) -> CacheKey {
-        var hash: UInt64 = 14695981039346656037
-        let count = data.count
-        data.withUnsafeBytes { rawBuffer in
-            let bytes = rawBuffer.bindMemory(to: UInt8.self)
-            let prefixLen = min(32, bytes.count)
-            for i in 0..<prefixLen {
-                hash ^= UInt64(bytes[i])
-                hash &*= 1099511628211
-            }
-            if bytes.count > 32 {
-                let start = max(prefixLen, bytes.count - 32)
-                for i in start..<bytes.count {
-                    hash ^= UInt64(bytes[i])
-                    hash &*= 1099511628211
-                }
-            }
-        }
-        return CacheKey(trackID: trackID, byteCount: count, sampleHash: hash)
-    }
-
-    private func touchLocked(_ key: CacheKey) {
+    private func touchLocked(_ key: String) {
         if lruOrder.last != key {
             lruOrder.removeAll { $0 == key }
             lruOrder.append(key)
         }
     }
 
-    private func storeLocked(_ image: NSImage, for key: CacheKey) {
+    private func storeLocked(_ image: NSImage, for key: String) {
         images[key] = image
         lruOrder.removeAll { $0 == key }
         lruOrder.append(key)
@@ -310,29 +284,6 @@ private final class MediaArtworkImageCache: @unchecked Sendable {
             return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
         }
     }
-
-    private static func encodeCompactData(from cgImage: CGImage) -> Data? {
-        autoreleasepool {
-            let hasAlpha: Bool
-            switch cgImage.alphaInfo {
-            case .none, .noneSkipFirst, .noneSkipLast:
-                hasAlpha = false
-            default:
-                hasAlpha = true
-            }
-            let typeIdentifier = (hasAlpha ? UTType.png.identifier : UTType.jpeg.identifier) as CFString
-            let mutableData = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(mutableData, typeIdentifier, 1, nil) else {
-                return nil
-            }
-            let options: [CFString: Any] = hasAlpha
-                ? [:]
-                : [kCGImageDestinationLossyCompressionQuality: 0.85]
-            CGImageDestinationAddImage(destination, cgImage, options as CFDictionary)
-            guard CGImageDestinationFinalize(destination) else { return nil }
-            return mutableData as Data
-        }
-    }
 }
 
 // MARK: - MediaTrack
@@ -346,6 +297,7 @@ public struct MediaTrack: Identifiable, Sendable, Equatable {
     public let source: MediaSource
     public let palette: ArtworkPalette
     public let artworkData: Data?
+    public let artworkRevision: Int
     public let bpmHint: Double
 
     public init(
@@ -357,6 +309,7 @@ public struct MediaTrack: Identifiable, Sendable, Equatable {
         source: MediaSource,
         palette: ArtworkPalette = .midnightRoseDefault,
         artworkData: Data? = nil,
+        artworkRevision: Int = 0,
         bpmHint: Double = 104
     ) {
         self.id = id
@@ -367,12 +320,17 @@ public struct MediaTrack: Identifiable, Sendable, Equatable {
         self.source = source
         self.palette = palette
         self.artworkData = artworkData
+        self.artworkRevision = artworkRevision
         self.bpmHint = bpmHint
     }
 
+    public var hasArtwork: Bool {
+        artworkRevision > 0 || (artworkData?.isEmpty == false)
+    }
+
     public var nsImage: NSImage? {
-        guard let artworkData else { return nil }
-        return MediaArtworkImageCache.shared.image(forTrackID: id, data: artworkData)
+        guard hasArtwork else { return nil }
+        return MediaArtworkImageCache.shared.image(forTrackID: id, fallbackData: artworkData)
     }
 
     public static let empty = MediaTrack(
@@ -384,6 +342,7 @@ public struct MediaTrack: Identifiable, Sendable, Equatable {
         source: .appleMusic,
         palette: .midnightRoseDefault,
         artworkData: nil,
+        artworkRevision: 0,
         bpmHint: 100
     )
 }
@@ -441,14 +400,24 @@ private enum MediaPlayerCommand: Sendable {
     case seek(TimeInterval)
 }
 
+private struct DistributedPlayerPayload: Sendable {
+    let source: MediaSource
+    let state: String // "playing", "paused", "stopped"
+    let title: String?
+    let artist: String?
+    let album: String?
+    let duration: TimeInterval?
+    let elapsed: TimeInterval?
+}
+
 private final class AppleScriptMediaBridge: @unchecked Sendable {
     private static let maxArtworkBytes = 12 * 1024 * 1024
-    private static let maxCachedArtworks = 8
 
     private enum PrecompiledScript: Hashable {
         case queryAppleMusic
         case querySpotify
         case fetchAppleMusicArtwork
+        case fetchSpotifyArtworkURL
         case appleMusicPlayPause
         case appleMusicNextTrack
         case appleMusicPreviousTrack
@@ -504,6 +473,17 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
                     end if
                 end tell
                 """
+            case .fetchSpotifyArtworkURL:
+                return """
+                tell application "Spotify"
+                    if it is running then
+                        try
+                            return artwork url of current track
+                        end try
+                    end if
+                end tell
+                return ""
+                """
             case .appleMusicPlayPause:
                 return "tell application \"Music\" to playpause"
             case .appleMusicNextTrack:
@@ -522,8 +502,6 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
 
     private let queue = DispatchQueue(label: "com.auraisland.media.bridge", qos: .utility)
     private let cacheLock = NSLock()
-    private var artworkCache: [String: Data] = [:]
-    private var artworkCacheOrder: [String] = []
     private var inFlightArtworkKeys: Set<String> = []
     // Accessed strictly on serial `queue` to reuse compiled OSA scripts without repeated compilation churn.
     private var compiledScripts: [PrecompiledScript: NSAppleScript] = [:]
@@ -539,6 +517,7 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
                 self.compiledScripts.removeValue(forKey: .appleMusicPreviousTrack)
             } else if bundleID == MediaSource.spotify.bundleIdentifier {
                 self.compiledScripts.removeValue(forKey: .querySpotify)
+                self.compiledScripts.removeValue(forKey: .fetchSpotifyArtworkURL)
                 self.compiledScripts.removeValue(forKey: .spotifyPlayPause)
                 self.compiledScripts.removeValue(forKey: .spotifyNextTrack)
                 self.compiledScripts.removeValue(forKey: .spotifyPreviousTrack)
@@ -548,7 +527,10 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
         }
     }
 
-    func queryActivePlayer(runningBundleIDs: Set<String>) async -> LivePlayerQueryResult? {
+    func queryActivePlayer(
+        runningBundleIDs: Set<String>,
+        preferredSource: MediaSource? = nil
+    ) async -> LivePlayerQueryResult? {
         let shouldCheckMusic = runningBundleIDs.contains(MediaSource.appleMusic.bundleIdentifier)
         let shouldCheckSpotify = runningBundleIDs.contains(MediaSource.spotify.bundleIdentifier)
 
@@ -562,8 +544,21 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
                     continuation.resume(returning: nil)
                     return
                 }
+                if preferredSource == .appleMusic, shouldCheckMusic {
+                    if let musicResult = self.queryAppleMusicOnQueue() {
+                        continuation.resume(returning: musicResult)
+                        return
+                    }
+                    if shouldCheckSpotify, let spotifyResult = self.querySpotifyOnQueue() {
+                        continuation.resume(returning: spotifyResult)
+                        return
+                    }
+                    continuation.resume(returning: nil)
+                    return
+                }
+
                 if shouldCheckSpotify, let spotifyResult = self.querySpotifyOnQueue() {
-                    if spotifyResult.isPlaying || !shouldCheckMusic {
+                    if spotifyResult.isPlaying || !shouldCheckMusic || preferredSource == .spotify {
                         continuation.resume(returning: spotifyResult)
                         return
                     }
@@ -585,19 +580,17 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
         }
     }
 
-    func cachedArtwork(for key: String) -> Data? {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        return artworkCache[key]
+    func hasCachedArtwork(for key: String) -> Bool {
+        MediaArtworkImageCache.shared.hasImage(forTrackID: key)
     }
 
     func fetchArtworkIfNeeded(
         trackKey: String,
         source: MediaSource,
         artworkURLString: String?
-    ) async -> Data? {
-        if let cached = cachedArtwork(for: trackKey) {
-            return cached
+    ) async -> Bool {
+        if hasCachedArtwork(for: trackKey) {
+            return true
         }
 
         let shouldStart: Bool = cacheLock.withLock {
@@ -607,7 +600,7 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
             inFlightArtworkKeys.insert(trackKey)
             return true
         }
-        guard shouldStart else { return nil }
+        guard shouldStart else { return false }
 
         defer {
             cacheLock.withLock {
@@ -618,7 +611,13 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
         let fetchedData: Data?
         switch source {
         case .spotify:
-            fetchedData = await fetchSpotifyArtwork(urlString: artworkURLString)
+            let resolvedURL: String?
+            if let artworkURLString, !artworkURLString.isEmpty {
+                resolvedURL = artworkURLString
+            } else {
+                resolvedURL = await fetchSpotifyArtworkURL()
+            }
+            fetchedData = await fetchSpotifyArtwork(urlString: resolvedURL)
         case .appleMusic:
             fetchedData = await fetchAppleMusicArtwork()
         case .neteaseMusic, .qqMusic:
@@ -629,21 +628,15 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
               !rawData.isEmpty,
               rawData.count <= Self.maxArtworkBytes
         else {
-            return nil
+            return false
         }
 
-        // Decode & downsample to <= 256px off the main thread and warm the bounded NSImage LRU cache.
-        let compactData: Data? = await withCheckedContinuation { continuation in
+        // Decode & downsample to <= 256px off the main thread directly into the bounded NSImage LRU cache.
+        return await withCheckedContinuation { continuation in
             queue.async {
-                continuation.resume(returning: MediaArtworkImageCache.shared.decodeAndCache(trackID: trackKey, rawData: rawData))
+                continuation.resume(returning: MediaArtworkImageCache.shared.decodeAndStore(trackID: trackKey, rawData: rawData))
             }
         }
-        guard let data = compactData else {
-            return nil
-        }
-
-        storeArtwork(data, for: trackKey)
-        return data
     }
 
     func sendCommand(_ command: MediaPlayerCommand, to source: MediaSource?) {
@@ -698,15 +691,16 @@ private final class AppleScriptMediaBridge: @unchecked Sendable {
         }
     }
 
-    private func storeArtwork(_ data: Data, for key: String) {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        artworkCache[key] = data
-        artworkCacheOrder.removeAll { $0 == key }
-        artworkCacheOrder.append(key)
-        while artworkCacheOrder.count > Self.maxCachedArtworks {
-            let evicted = artworkCacheOrder.removeFirst()
-            artworkCache.removeValue(forKey: evicted)
+    private func fetchSpotifyArtworkURL() async -> String? {
+        await withCheckedContinuation { continuation in
+            queue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let raw = self.executeStringOnQueue(.fetchSpotifyArtworkURL)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: (raw?.isEmpty == false) ? raw : nil)
+            }
         }
     }
 
@@ -946,6 +940,7 @@ public final class MediaMonitor: ObservableObject {
         }
 
         updatePlaybackTickState()
+        updatePollTaskForPlaybackState()
     }
 
     public func setDisplayActive(_ active: Bool) {
@@ -1033,6 +1028,7 @@ public final class MediaMonitor: ObservableObject {
             backgroundElapsedTime = elapsedTime
             lastElapsedSyncDate = Date()
             updatePlaybackTickState()
+            updatePollTaskForPlaybackState()
             bridge.sendCommand(.playPause, to: currentTrack.source)
             scheduleQuickRefresh()
         } else if let fallback = runningFallbackPlayer {
@@ -1138,21 +1134,64 @@ public final class MediaMonitor: ObservableObject {
             forName: NSNotification.Name("com.apple.Music.playerInfo"),
             object: nil,
             queue: nil
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let payload = Self.parseDistributedPayload(from: notification.userInfo, source: .appleMusic)
             Task { @MainActor [weak self] in
-                self?.handleDistributedPlayerNotification(bundleID: MediaSource.appleMusic.bundleIdentifier)
+                self?.handleDistributedPlayerNotification(
+                    bundleID: MediaSource.appleMusic.bundleIdentifier,
+                    payload: payload
+                )
             }
         }
         let spotifyObserver = distCenter.addObserver(
             forName: NSNotification.Name("com.spotify.client.PlaybackStateChanged"),
             object: nil,
             queue: nil
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let payload = Self.parseDistributedPayload(from: notification.userInfo, source: .spotify)
             Task { @MainActor [weak self] in
-                self?.handleDistributedPlayerNotification(bundleID: MediaSource.spotify.bundleIdentifier)
+                self?.handleDistributedPlayerNotification(
+                    bundleID: MediaSource.spotify.bundleIdentifier,
+                    payload: payload
+                )
             }
         }
         distributedObservers = [musicObserver, spotifyObserver]
+    }
+
+    private nonisolated static func parseDistributedPayload(
+        from userInfo: [AnyHashable: Any]?,
+        source: MediaSource
+    ) -> DistributedPlayerPayload? {
+        guard let userInfo else { return nil }
+        guard let rawState = (userInfo["Player State"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !rawState.isEmpty
+        else {
+            return nil
+        }
+        let title = (userInfo["Name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = (userInfo["Artist"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = (userInfo["Album"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let duration: TimeInterval?
+        if source == .appleMusic, let ms = (userInfo["Total Time"] as? NSNumber)?.doubleValue, ms > 0 {
+            duration = ms / 1000.0
+        } else if source == .spotify, let secs = (userInfo["Duration"] as? NSNumber)?.doubleValue, secs > 0 {
+            duration = secs
+        } else {
+            duration = nil
+        }
+
+        let elapsed = (userInfo["Playback Position"] as? NSNumber)?.doubleValue
+        return DistributedPlayerPayload(
+            source: source,
+            state: rawState,
+            title: (title?.isEmpty == false) ? title : nil,
+            artist: (artist?.isEmpty == false) ? artist : nil,
+            album: album,
+            duration: duration,
+            elapsed: elapsed
+        )
     }
 
     private func removeWorkspaceObservers() {
@@ -1169,13 +1208,98 @@ public final class MediaMonitor: ObservableObject {
         distributedObservers.removeAll()
     }
 
-    private func handleDistributedPlayerNotification(bundleID: String) {
+    private func handleDistributedPlayerNotification(bundleID: String, payload: DistributedPlayerPayload?) {
         guard isMonitoring, isDisplayActive else { return }
         if !runningPlayers.contains(bundleID) {
-            syncMonitoringWithRunningApps(pollImmediately: true)
+            runningPlayers.insert(bundleID)
+        }
+
+        guard let payload else {
+            scheduleQuickRefresh(delayNanoseconds: 60_000_000, preferredSource: bundleID == MediaSource.appleMusic.bundleIdentifier ? .appleMusic : .spotify)
             return
         }
-        scheduleQuickRefresh(delayNanoseconds: 60_000_000)
+
+        if payload.state == "stopped" {
+            if hasActiveTrack && currentTrack.source == payload.source {
+                clearActiveTrackIfNeeded()
+            }
+            updatePollTaskForPlaybackState()
+            return
+        }
+
+        let nextPlaying = payload.state == "playing"
+        // If another player is currently playing and this notification is only a pause from a secondary player, ignore it.
+        if !nextPlaying && hasActiveTrack && isPlaying && currentTrack.source != payload.source {
+            return
+        }
+
+        guard let title = payload.title else {
+            scheduleQuickRefresh(delayNanoseconds: 60_000_000, preferredSource: payload.source)
+            return
+        }
+
+        let artist = payload.artist ?? "未知艺术家"
+        let album = payload.album ?? ""
+        let trackKey = "\(payload.source.rawValue)-\(title)-\(artist)"
+        let isNewTrack = currentTrack.id != trackKey
+        let resolvedDuration = max(1, payload.duration ?? (isNewTrack ? 180 : currentTrack.duration))
+        let hasArt = bridge.hasCachedArtwork(for: trackKey)
+
+        if !isUsingLivePlayer { isUsingLivePlayer = true }
+        if !hasActiveTrack { hasActiveTrack = true }
+        if isNewTrack || currentTrack.album != album || abs(currentTrack.duration - resolvedDuration) >= 0.5
+            || currentTrack.title != title || currentTrack.artist != artist
+            || (!currentTrack.hasArtwork && hasArt) {
+            currentTrack = MediaTrack(
+                id: trackKey,
+                title: title,
+                artist: artist,
+                album: album,
+                duration: resolvedDuration,
+                source: payload.source,
+                palette: isNewTrack ? ArtworkPalette.procedural(forKey: trackKey) : currentTrack.palette,
+                artworkData: nil,
+                artworkRevision: hasArt ? max(1, currentTrack.artworkRevision) : 0,
+                bpmHint: 108
+            )
+        }
+
+        if isPlaying != nextPlaying {
+            isPlaying = nextPlaying
+        }
+
+        let now = Date()
+        if let reportedElapsed = payload.elapsed {
+            let clamped = min(currentTrack.duration, max(0, reportedElapsed))
+            backgroundElapsedTime = clamped
+            lastElapsedSyncDate = now
+            if isNewTrack || isProgressVisible {
+                elapsedTime = clamped
+            }
+        } else if isNewTrack {
+            backgroundElapsedTime = 0
+            lastElapsedSyncDate = now
+            elapsedTime = 0
+        } else {
+            let delta = max(0, now.timeIntervalSince(lastElapsedSyncDate))
+            backgroundElapsedTime = min(currentTrack.duration, backgroundElapsedTime + (nextPlaying ? 0 : delta))
+            lastElapsedSyncDate = now
+            if isProgressVisible {
+                elapsedTime = backgroundElapsedTime
+            }
+        }
+
+        updatePlaybackTickState()
+        updatePollTaskForPlaybackState()
+
+        if !hasArt && (isNewTrack || artworkTask == nil) {
+            hydrateArtworkIfNeeded(trackKey: trackKey, source: payload.source, artworkURLString: nil)
+        }
+
+        // Only query AppleScript for exact position if the scrubber/Peek is currently visible and payload lacked position.
+        if isProgressVisible && payload.elapsed == nil && nextPlaying {
+            scheduleQuickRefresh(delayNanoseconds: 80_000_000, preferredSource: payload.source)
+        }
     }
 
     private func handleWorkspaceAppEvent(bundleID: String?, launched: Bool) {
@@ -1242,30 +1366,57 @@ public final class MediaMonitor: ObservableObject {
             return
         }
 
-        if pollTask == nil || pollImmediately {
+        if pollImmediately {
             pollTask?.cancel()
             pollTask = Task { [weak self] in
-                while !Task.isCancelled, let self, self.isMonitoring, self.isDisplayActive {
-                    await self.pollLiveMediaIfNeeded()
-                    guard !Task.isCancelled && self.isMonitoring && self.isDisplayActive else { break }
-                    // Distributed notifications deliver play/pause/track transitions immediately.
-                    // Keep AppleScript polling sparse: 4.5s only when scrubber/Peek is visible;
-                    // 12s while playing collapsed; 15s while paused or idle.
-                    let interval: Duration
-                    let tolerance: Duration
-                    if self.isPlaying && self.isProgressVisible {
-                        interval = .milliseconds(4_500)
-                        tolerance = .milliseconds(250)
-                    } else if self.isPlaying {
-                        interval = .seconds(12)
-                        tolerance = .milliseconds(500)
-                    } else {
-                        interval = .seconds(15)
-                        tolerance = .milliseconds(500)
-                    }
-                    try? await Task.sleep(for: interval, tolerance: tolerance)
-                }
+                guard let self, self.isMonitoring, self.isDisplayActive else { return }
+                await self.pollLiveMediaIfNeeded()
+                guard !Task.isCancelled, self.isMonitoring, self.isDisplayActive else { return }
+                await self.runSparsePlayingPollLoop()
             }
+        } else {
+            updatePollTaskForPlaybackState()
+        }
+    }
+
+    private func updatePollTaskForPlaybackState() {
+        let hasScriptablePlayer = !Self.scriptableBundleIDs.isDisjoint(with: runningPlayers)
+        // When paused or idle, do NOT poll AppleScript periodically so Music / Spotify can enter macOS App Nap;
+        // DistributedNotificationCenter wakes us instantly when playback resumes or changes track.
+        guard isMonitoring, isDisplayActive, hasScriptablePlayer, isPlaying else {
+            pollTask?.cancel()
+            pollTask = nil
+            return
+        }
+        guard pollTask == nil else { return }
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            await self.runSparsePlayingPollLoop()
+        }
+    }
+
+    private func runSparsePlayingPollLoop() async {
+        while !Task.isCancelled && isMonitoring && isDisplayActive && isPlaying {
+            let interval: Duration
+            let tolerance: Duration
+            if isProgressVisible {
+                // Local tick already extrapolates elapsed time; sync every 10s for drift correction.
+                interval = .seconds(10)
+                tolerance = .seconds(1)
+            } else {
+                // Collapsed playback shows no progress bar; only verify near track end or every 45s.
+                let delta = max(0, Date().timeIntervalSince(lastElapsedSyncDate))
+                let remaining = max(0, currentTrack.duration - (backgroundElapsedTime + delta))
+                let nextSeconds = min(45.0, max(8.0, remaining + 1.2))
+                interval = .seconds(nextSeconds)
+                tolerance = .seconds(2)
+            }
+            try? await Task.sleep(for: interval, tolerance: tolerance)
+            guard !Task.isCancelled && isMonitoring && isDisplayActive && isPlaying else { break }
+            await pollLiveMediaIfNeeded(preferredSource: hasActiveTrack ? currentTrack.source : nil)
+        }
+        if !Task.isCancelled {
+            pollTask = nil
         }
     }
 
@@ -1304,6 +1455,7 @@ public final class MediaMonitor: ObservableObject {
             currentTrack = .empty
         }
         updatePlaybackTickState()
+        updatePollTaskForPlaybackState()
     }
 
     // MARK: - Internal Polling & Artwork Hydration
@@ -1321,9 +1473,12 @@ public final class MediaMonitor: ObservableObject {
         }
     }
 
-    private func pollLiveMediaIfNeeded() async {
+    private func pollLiveMediaIfNeeded(preferredSource: MediaSource? = nil) async {
         guard isMonitoring, !Self.scriptableBundleIDs.isDisjoint(with: runningPlayers) else { return }
-        let result = await bridge.queryActivePlayer(runningBundleIDs: runningPlayers)
+        let result = await bridge.queryActivePlayer(
+            runningBundleIDs: runningPlayers,
+            preferredSource: preferredSource
+        )
         guard !Task.isCancelled, isMonitoring else { return }
         guard let live = result else {
             clearActiveTrackIfNeeded()
@@ -1331,8 +1486,7 @@ public final class MediaMonitor: ObservableObject {
         }
 
         let trackKey = "\(live.source.rawValue)-\(live.title)-\(live.artist)"
-        let existingArt = (currentTrack.id == trackKey ? currentTrack.artworkData : nil)
-            ?? bridge.cachedArtwork(for: trackKey)
+        let hasCachedArt = bridge.hasCachedArtwork(for: trackKey)
 
         let isNewTrack = currentTrack.id != trackKey
         if !isUsingLivePlayer {
@@ -1343,12 +1497,14 @@ public final class MediaMonitor: ObservableObject {
         }
         if isNewTrack || currentTrack.album != live.album || currentTrack.duration != max(1, live.duration)
             || currentTrack.title != live.title || currentTrack.artist != live.artist
-            || (currentTrack.artworkData == nil && existingArt != nil) {
+            || (!currentTrack.hasArtwork && hasCachedArt) {
             currentTrack = MediaTrack(
                 id: trackKey, title: live.title, artist: live.artist, album: live.album,
                 duration: live.duration, source: live.source,
                 palette: isNewTrack ? ArtworkPalette.procedural(forKey: trackKey) : currentTrack.palette,
-                artworkData: existingArt, bpmHint: 108
+                artworkData: nil,
+                artworkRevision: hasCachedArt ? max(1, currentTrack.artworkRevision) : 0,
+                bpmHint: 108
             )
         }
         if isPlaying != live.isPlaying {
@@ -1371,44 +1527,55 @@ public final class MediaMonitor: ObservableObject {
         }
 
         updatePlaybackTickState()
+        updatePollTaskForPlaybackState()
 
-        if existingArt == nil && (isNewTrack || artworkTask == nil) {
-            let source = live.source
-            let artworkURLString = live.artworkURLString
-            artworkTask?.cancel()
-            artworkTask = Task { [weak self] in
-                guard let self else { return }
-                let data = await self.bridge.fetchArtworkIfNeeded(
-                    trackKey: trackKey,
-                    source: source,
-                    artworkURLString: artworkURLString
-                )
-                guard !Task.isCancelled, let data, self.currentTrack.id == trackKey else { return }
-                let updated = MediaTrack(
-                    id: self.currentTrack.id,
-                    title: self.currentTrack.title,
-                    artist: self.currentTrack.artist,
-                    album: self.currentTrack.album,
-                    duration: self.currentTrack.duration,
-                    source: self.currentTrack.source,
-                    palette: self.currentTrack.palette,
-                    artworkData: data,
-                    bpmHint: self.currentTrack.bpmHint
-                )
-                if self.currentTrack != updated {
-                    self.currentTrack = updated
-                }
+        if !hasCachedArt && (isNewTrack || artworkTask == nil) {
+            hydrateArtworkIfNeeded(
+                trackKey: trackKey,
+                source: live.source,
+                artworkURLString: live.artworkURLString
+            )
+        }
+    }
+
+    private func hydrateArtworkIfNeeded(trackKey: String, source: MediaSource, artworkURLString: String?) {
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self] in
+            guard let self else { return }
+            let cached = await self.bridge.fetchArtworkIfNeeded(
+                trackKey: trackKey,
+                source: source,
+                artworkURLString: artworkURLString
+            )
+            guard !Task.isCancelled, cached, self.currentTrack.id == trackKey else { return }
+            let updated = MediaTrack(
+                id: self.currentTrack.id,
+                title: self.currentTrack.title,
+                artist: self.currentTrack.artist,
+                album: self.currentTrack.album,
+                duration: self.currentTrack.duration,
+                source: self.currentTrack.source,
+                palette: self.currentTrack.palette,
+                artworkData: nil,
+                artworkRevision: self.currentTrack.artworkRevision + 1,
+                bpmHint: self.currentTrack.bpmHint
+            )
+            if self.currentTrack != updated {
+                self.currentTrack = updated
             }
         }
     }
 
-    private func scheduleQuickRefresh(delayNanoseconds: UInt64 = 350_000_000) {
+    private func scheduleQuickRefresh(
+        delayNanoseconds: UInt64 = 350_000_000,
+        preferredSource: MediaSource? = nil
+    ) {
         guard isMonitoring, isDisplayActive else { return }
         quickRefreshTask?.cancel()
         quickRefreshTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delayNanoseconds)
             guard !Task.isCancelled, let self, self.isMonitoring, self.isDisplayActive else { return }
-            await self.pollLiveMediaIfNeeded()
+            await self.pollLiveMediaIfNeeded(preferredSource: preferredSource)
         }
     }
 

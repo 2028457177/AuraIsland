@@ -20,20 +20,20 @@
 ### 关键工程优化
 
 - **事件驱动替代高频轮询**：
-  - **媒体同步**：通过 `DistributedNotificationCenter` 实时接收 Apple Music / Spotify 播放状态与切歌通知，响应近乎零延迟；AppleScript 仅作低频兜底校验（展开进度条可见 `4.5s`、收起播放 `12s`、暂停/空载 `15s`），全部在后台串行队列 + `autoreleasepool` 中执行，绝不阻塞主线程。
-  - **电源与电量**：通过原生 IOKit `IOPSNotificationCreateRunLoopSource` 接收插拔与电量变化推送，收起态与非系统页零轮询；仅在打开「系统」页时按 `1.5s`（含 150ms coalescing tolerance）采样 Mach CPU/内存。
-  - **音量监听与控制**：纯原生 CoreAudio 属性监听（零 AppleScript、零 IPC 卡顿）。
+  - **媒体同步**：通过 `DistributedNotificationCenter` 实时接收并直接解析 Apple Music / Spotify 通知 `userInfo`，收起态切歌与暂停近乎零 AppleScript IPC；**暂停/空载时彻底停止周期性 AppleScript 轮询**，不阻挡 Music / Spotify 进入系统 App Nap；播放时仅作稀疏兜底校验（展开进度条可见 `10s`、收起播放按预计剩余时长最长 `45s`），且全部在后台串行队列 + `autoreleasepool` 中完成；专辑封面直接降采样至 ≤256px 后单份写入有界 `NSImage` LRU 缓存（无重复编解码）。
+  - **电源与电量**：通过原生 IOKit `IOPSNotificationCreateRunLoopSource` 接收插拔与电量变化推送（息屏/锁屏时自动摘除 RunLoop Source），收起态与非系统页零轮询；仅在打开「系统」页时按 `1.5s`（含 150ms coalescing tolerance）采样 Mach CPU/内存。
+  - **音量监听与控制**：纯原生 CoreAudio 属性监听（零 AppleScript、零 IPC 卡顿），仅在打开「系统」页且亮屏时按需挂载，离开页面或息屏自动释放。
 - **低开销实时音频频谱**：
-  - CoreAudio ProcessTap（macOS 14.2+）音频回调只做无阻塞预分配内存拷贝，专用串行队列通过 `Accelerate` `vDSP.FFT` 以 `24 Hz` 计算 17 频段能量，并用无锁槽位合并主线程投递防止堆积。
+  - CoreAudio ProcessTap（macOS 14.2+）音频回调只做无阻塞预分配内存拷贝，专用 `.utility`（能效核优先）串行队列通过 `Accelerate` `vDSP.FFT` 按场景动态分档计算：展开/轻预览 `24 Hz` 立体声、收起态 `16 Hz` 单路（算力降 ~67%）、macOS 低电量模式自动降档至 `12 Hz` 单路并关闭阴影，切换无需重建 Tap。
   - 频谱渲染层基于 AppKit `CAGradientLayer`，仅提交高度实际发生变化的柱子，上升/回落分事务设置时长，发光柱显式维护 `shadowPath` 消除离屏 alpha 模糊。
 - **120fps 零闪烁与零冗余离屏渲染**：
   - 透明 `NSPanel` 常驻固定画布尺寸、外壳描边与环境光保持常驻视图身份（静置置 `opacity = 0` 由 CoreAnimation 自动跳过），彻底避免展开首帧裁切、WindowServer 重建 backing store 及外框闪现。
-  - 顶部纯黑刘海隔离采用 `#000000 -> .clear` 直接叠加，极光描边直接渐变绘制，省去整岛离屏 `.mask` 缓冲。
-  - 悬停检测与 WindowServer 点击穿透（`ignoresMouseEvents`）走缓存几何快路径，普通点击桌面任意位置绝不触发 `.drag` 剪贴板 XPC。
+  - 顶部纯黑刘海隔离采用 `#000000 -> .clear` 直接叠加，极光描边将顶部透明过渡直接合入渐变 stops，海岸边缘羽化使用单次 `Canvas` 合成，省去整岛离屏 `.mask` 与嵌套遮罩；系统曲线与博朗 16 刻度表盘均采用单层 `Canvas` 绘制。
+  - 悬停检测与 WindowServer 点击穿透（`ignoresMouseEvents`）走缓存几何快路径，全局事件合并为单一监听并在息屏/锁屏自动暂停；顶部非文件拖拽对 `.drag` 剪贴板 XPC 做 `150ms` 节流，普通点击桌面任意位置绝不触发剪贴板 XPC。
 - **精细化 SwiftUI 刷新隔离**：
   - 播放进度 `elapsedTime`、进度条悬停/拖拽、音量滑动、顶栏按钮悬停、待办输入草稿、系统遥测均隔离在独立叶视图内，高频交互与定时刷新绝不穿透触发 `IslandStateStore` 或整个展开页重绘。
-  - 静态复杂图形（海岸背景、封面山景、系统曲线、主题色球）实现 `Equatable` 跳过无效 diff；海岸动画无操作 3 秒自动暂停并保持当前帧。
-  - 息屏或锁屏时自动挂起音频 Tap、媒体同步与指标采样，唤醒后无感恢复。
+  - 静态复杂图形（海岸背景、封面山景、系统曲线、主题色球）实现 `Equatable` 跳过无效 diff；待办与暂存列表均采用 `LazyVStack`，文件图标与冷启动暂存恢复全部在后台线程完成；海岸动画无操作 3 秒自动暂停并保持当前帧。
+  - 息屏或锁屏时全链路挂起音频 Tap、媒体同步、指标采样、CoreAudio 音量监听、IOKit 电源 RunLoop Source 与全局事件监听，唤醒后无感恢复。
 
 ---
 

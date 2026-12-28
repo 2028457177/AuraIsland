@@ -266,13 +266,22 @@ struct DynamicCoastalOverlay: View {
                     context.stroke(bird, with: .color(ink.opacity(0.75)), lineWidth: 0.9)
                 }
             } else {
+                // Batch ~60 stars into 4 twinkle opacity buckets (4 draw calls instead of ~60 per frame).
+                var starPaths = [Path(), Path(), Path(), Path()]
                 for star in CoastalGeometry.visibleNightStars {
-                    CoastalGeometry.fillDisc(
-                        in: &context,
-                        center: star.point,
-                        radius: star.radius,
-                        color: .white.opacity(0.64 + 0.30 * sin(time * 1.9 + Double(star.index)))
+                    let wave = 0.5 + 0.5 * sin(time * 1.9 + Double(star.index))
+                    let bucket = min(3, max(0, Int((wave * 4.0).rounded(.down))))
+                    let box = CGRect(
+                        x: star.point.x - star.radius,
+                        y: star.point.y - star.radius,
+                        width: star.radius * 2,
+                        height: star.radius * 2
                     )
+                    starPaths[bucket].addEllipse(in: box)
+                }
+                let bucketOpacities: [Double] = [0.42, 0.58, 0.76, 0.94]
+                for idx in 0..<4 where !starPaths[idx].isEmpty {
+                    context.fill(starPaths[idx], with: .color(.white.opacity(bucketOpacities[idx])))
                 }
                 if pulse > 0 {
                     let progress = pulseAge / 1.4
@@ -398,20 +407,9 @@ struct CoastalScene: View, Equatable {
     var beamSlope: CGFloat = 0.125
     var pulseAge: TimeInterval = .infinity
 
+    /// Single-pass Canvas edge mask (eliminates nested SwiftUI `.mask` inside `.mask`).
     static var edgeMask: some View {
-        LinearGradient(stops: [
-            .init(color: .clear, location: 0.32),
-            .init(color: .white.opacity(0.16), location: 0.48),
-            .init(color: .white, location: 0.70)
-        ], startPoint: .leading, endPoint: .trailing)
-        .mask {
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .white, location: 0.26),
-                .init(color: .white, location: 0.78),
-                .init(color: .white.opacity(0.35), location: 1)
-            ], startPoint: .top, endPoint: .bottom)
-        }
+        CoastalEdgeMaskView().equatable()
     }
 
     var body: some View {
@@ -433,5 +431,34 @@ struct CoastalScene: View, Equatable {
         }
         .mask { Self.edgeMask }
         .accessibilityHidden(true)
+    }
+}
+
+private struct CoastalEdgeMaskView: View, Equatable {
+    var body: some View {
+        Canvas { context, size in
+            let rect = CGRect(origin: .zero, size: size)
+            let path = Path(rect)
+            context.fill(path, with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0.32),
+                    .init(color: .white.opacity(0.16), location: 0.48),
+                    .init(color: .white, location: 0.70)
+                ]),
+                startPoint: CGPoint(x: 0, y: 0),
+                endPoint: CGPoint(x: size.width, y: 0)
+            ))
+            context.blendMode = .destinationIn
+            context.fill(path, with: .linearGradient(
+                Gradient(stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .white, location: 0.26),
+                    .init(color: .white, location: 0.78),
+                    .init(color: .white.opacity(0.35), location: 1)
+                ]),
+                startPoint: CGPoint(x: 0, y: 0),
+                endPoint: CGPoint(x: 0, y: size.height)
+            ))
+        }
     }
 }

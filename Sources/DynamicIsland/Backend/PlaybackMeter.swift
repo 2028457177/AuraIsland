@@ -38,28 +38,31 @@ final class PlaybackMeter {
         bands = zip(edges, edges.dropFirst()).map { min($0, limit - 1)..<min(limit, max($0 + 1, $1)) }
     }
 
-    func levels(mid: [Float], side: [Float], count: Int) -> [CGFloat]? {
+    func levels(mid: [Float], side: [Float], count: Int, includeSide: Bool = true) -> [CGFloat]? {
         guard count > 0 else { return nil }
         var centerPeak: Float = 0
         var stereoPeak: Float = 0
         vDSP_maxmgv(mid, 1, &centerPeak, vDSP_Length(count))
-        vDSP_maxmgv(side, 1, &stereoPeak, vDSP_Length(count))
+        if includeSide {
+            vDSP_maxmgv(side, 1, &stereoPeak, vDSP_Length(count))
+        }
         let decay = Float(exp(-Double(count) / (sampleRate * 1.35)))
         for i in references.indices {
             references[i] = max(0.003, references[i] * decay)
         }
         guard max(centerPeak, stereoPeak) > 0.0002 else { return nil }
 
+        let useSide = includeSide && stereoPeak > 0.0002
         power(mid, count: count, into: &midPower)
-        if stereoPeak > 0.0002 { power(side, count: count, into: &sidePower) }
+        if useSide { power(side, count: count, into: &sidePower) }
         var levels = [CGFloat]()
         levels.reserveCapacity(bands.count)
         for (i, band) in bands.enumerated() {
             var energy: Float = 0
             for bin in band {
-                // Retain both channels, with a slight preference for centered vocals.
+                // Retain both channels in full mode, with a slight preference for centered vocals.
                 energy += midPower[bin]
-                if stereoPeak > 0.0002 { energy += 0.72 * sidePower[bin] }
+                if useSide { energy += 0.72 * sidePower[bin] }
             }
             let amplitude = max(0, sqrt(energy) / Float(size) - 0.00015)
             references[i] = max(references[i], amplitude)

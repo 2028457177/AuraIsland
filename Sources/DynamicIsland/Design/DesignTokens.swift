@@ -1261,18 +1261,46 @@ public extension View {
 }
 
 /// Shared 16-tick radial dial ring used by Braun Hardware gauges in Todo and System tabs.
-struct PrecisionDialTicks: View {
+/// Rendered in a single Canvas pass (1 view node instead of 16 SwiftUI Rectangle nodes)
+/// while keeping the same layout footprint as the gauge ring.
+struct PrecisionDialTicks: View, Equatable {
     let ringDiameter: CGFloat
     let color: Color
 
     var body: some View {
-        ForEach(0..<16, id: \.self) { tick in
-            let isMajor = tick % 4 == 0
-            Rectangle()
-                .fill(color.opacity(isMajor ? 0.65 : 0.36))
-                .frame(width: isMajor ? 1.2 : 0.8, height: isMajor ? 4.5 : 2.5)
-                .offset(y: -(ringDiameter * 0.5 + 6.5))
-                .rotationEffect(.degrees(Double(tick) * 22.5))
-        }
+        let totalDiameter = ringDiameter + 20
+        Color.clear
+            .frame(width: ringDiameter, height: ringDiameter)
+            .overlay {
+                Canvas { context, size in
+                    let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+                    let radius = ringDiameter * 0.5 + 6.5
+                    var majorPath = Path()
+                    var minorPath = Path()
+
+                    for tick in 0..<16 {
+                        let isMajor = tick % 4 == 0
+                        let w: CGFloat = isMajor ? 1.2 : 0.8
+                        let h: CGFloat = isMajor ? 4.5 : 2.5
+                        let angle = CGFloat(tick) * (.pi / 8.0)
+                        let transform = CGAffineTransform(translationX: center.x, y: center.y)
+                            .rotated(by: angle)
+                            .translatedBy(x: 0, y: -radius)
+                        let rect = CGRect(x: -w * 0.5, y: -h * 0.5, width: w, height: h)
+                        let tickPath = Path(rect).applying(transform)
+                        if isMajor {
+                            majorPath.addPath(tickPath)
+                        } else {
+                            minorPath.addPath(tickPath)
+                        }
+                    }
+
+                    context.fill(minorPath, with: .color(color.opacity(0.36)))
+                    context.fill(majorPath, with: .color(color.opacity(0.65)))
+                }
+                .frame(width: totalDiameter, height: totalDiameter)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

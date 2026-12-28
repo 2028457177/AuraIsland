@@ -2,26 +2,62 @@ import CoreAudio
 import Foundation
 import os
 
+struct SpectrumAnalysisConfig: Equatable, Sendable {
+    var targetHz: Double
+    var includeSide: Bool
+
+    static let full = SpectrumAnalysisConfig(targetHz: 24, includeSide: true)
+    static let compact = SpectrumAnalysisConfig(targetHz: 16, includeSide: false)
+    static let lowPower = SpectrumAnalysisConfig(targetHz: 12, includeSide: false)
+}
+
 /// A single player tap shared by the collapsed, peek and expanded views.
 @MainActor
 final class AudioSpectrumEngine {
     static let shared = AudioSpectrumEngine()
-    private let queue = DispatchQueue(label: "com.auraisland.spectrum", qos: .userInitiated)
-    private var consumers: [UUID: ([CGFloat]) -> Void] = [:]
+    // Utility QoS routes periodic vDSP.FFT work to Apple Silicon efficiency (E) cores.
+    private let queue = DispatchQueue(label: "com.auraisland.spectrum", qos: .utility)
+
+    private struct Consumer {
+        let highDetail: Bool
+        let update: ([CGFloat]) -> Void
+    }
+
+    private var consumers: [UUID: Consumer] = [:]
     private var activePlayer: String?
     private var desiredPlayer: String?
     private var isPaused: Bool = false
+    private var isLowPowerMode: Bool = ProcessInfo.processInfo.isLowPowerModeEnabled
+    private var powerStateObserver: NSObjectProtocol?
     private var generation = 0
     private var stopCapture: (() -> Void)?
     private var pendingStop: DispatchWorkItem?
     private let deliveryState = OSAllocatedUnfairLock(initialState: (levels: [CGFloat]?.none, scheduled: false))
+    private let analysisConfig = OSAllocatedUnfairLock(initialState: SpectrumAnalysisConfig.compact)
 
-    func subscribe(player: String, update: @escaping ([CGFloat]) -> Void) -> UUID {
+    private init() {
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+                guard self.isLowPowerMode != lowPower else { return }
+                self.isLowPowerMode = lowPower
+                self.syncAnalysisConfig()
+            }
+        }
+    }
+
+    func subscribe(player: String, highDetail: Bool = true, update: @escaping ([CGFloat]) -> Void) -> UUID {
         pendingStop?.cancel()
         pendingStop = nil
         let key = UUID()
-        consumers[key] = update
+        consumers[key] = Consumer(highDetail: highDetail, update: update)
         desiredPlayer = player
+        syncAnalysisConfig()
         guard !isPaused else { return key }
         guard activePlayer != player else { return key }
         startCapture(for: player)
@@ -30,6 +66,7 @@ final class AudioSpectrumEngine {
 
     func unsubscribe(_ key: UUID) {
         consumers[key] = nil
+        syncAnalysisConfig()
         guard consumers.isEmpty else { return }
         desiredPlayer = nil
         // Bridge the brief gap between two SwiftUI presentations.
@@ -51,8 +88,21 @@ final class AudioSpectrumEngine {
             pendingStop = nil
             stop()
         } else if !consumers.isEmpty, let player = desiredPlayer {
+            syncAnalysisConfig()
             startCapture(for: player)
         }
+    }
+
+    private func syncAnalysisConfig() {
+        let next: SpectrumAnalysisConfig
+        if isLowPowerMode {
+            next = .lowPower
+        } else if consumers.values.contains(where: \.highDetail) {
+            next = .full
+        } else {
+            next = .compact
+        }
+        analysisConfig.withLock { $0 = next }
     }
 
     private func startCapture(for player: String) {
@@ -61,7 +111,8 @@ final class AudioSpectrumEngine {
         let current = generation
         if #available(macOS 14.2, *) {
             let deliveryState = self.deliveryState
-            let capture = PlayerTap(queue: queue) { [weak self] levels in
+            let configLock = self.analysisConfig
+            let capture = PlayerTap(queue: queue, configLock: configLock) { [weak self] levels in
                 let shouldSchedule = deliveryState.withLock { state -> Bool in
                     state.levels = levels
                     if state.scheduled { return false }
@@ -77,7 +128,7 @@ final class AudioSpectrumEngine {
                         return value
                     }
                     guard let self, self.generation == current, let latest else { return }
-                    for update in self.consumers.values { update(latest) }
+                    for consumer in self.consumers.values { consumer.update(latest) }
                 }
             }
             queue.async { capture.start(player: player) }
@@ -138,11 +189,17 @@ private final class PlayerTap: @unchecked Sendable {
     private var device = AudioObjectID(kAudioObjectUnknown)
     private var io: AudioDeviceIOProcID?
     private let queue: DispatchQueue
+    private let configLock: OSAllocatedUnfairLock<SpectrumAnalysisConfig>
     private let ready: DispatchSourceUserDataAdd
     private let publish: ([CGFloat]) -> Void
 
-    init(queue: DispatchQueue, publish: @escaping ([CGFloat]) -> Void) {
+    init(
+        queue: DispatchQueue,
+        configLock: OSAllocatedUnfairLock<SpectrumAnalysisConfig>,
+        publish: @escaping ([CGFloat]) -> Void
+    ) {
         self.queue = queue
+        self.configLock = configLock
         self.publish = publish
         ready = DispatchSource.makeUserDataAddSource(queue: queue)
         ready.resume()
@@ -188,21 +245,26 @@ private final class PlayerTap: @unchecked Sendable {
 
         // The audio callback only copies samples into preallocated storage.
         // Swap buffers without waiting on spectral analysis or the main thread.
-        // 24 Hz analysis keeps spectrum animation fluid while cutting FFT & CA wakeups by ~33%.
-        let threshold = Int(format.mSampleRate / 24)
-        let input = OSAllocatedUnfairLock(initialState: StereoBlock(capacity: threshold * 3))
-        var block = StereoBlock(capacity: threshold * 3)
+        // Capacity covers the lowest adaptive cadence (12 Hz in Low Power Mode) with headroom.
+        let sampleRate = format.mSampleRate
+        let maxCapacity = max(4096, Int(sampleRate / 10) * 2)
+        let input = OSAllocatedUnfairLock(initialState: StereoBlock(capacity: maxCapacity))
+        var block = StereoBlock(capacity: maxCapacity)
         var resting = true
+        let configLock = self.configLock
         ready.setEventHandler { [publish] in
             block.count = 0
             input.withLockUnchecked { swap(&$0, &block) }
             guard block.count > 0 else { return }
-            let levels = meter.levels(mid: block.mid, side: block.side, count: block.count)
+            let includeSide = configLock.withLock { $0.includeSide }
+            let levels = meter.levels(mid: block.mid, side: block.side, count: block.count, includeSide: includeSide)
             let silent = levels?.contains(where: { $0 > 0 }) != true
             if !silent || !resting { publish(levels ?? []) }
             resting = silent
         }
         guard AudioDeviceCreateIOProcIDWithBlock(&io, device, nil, { [ready] _, buffers, _, _, _ in
+            let targetHz = configLock.withLockIfAvailable { $0.targetHz } ?? 16
+            let threshold = max(256, Int(sampleRate / targetHz))
             _ = input.withLockIfAvailableUnchecked { samples in
                 let previous = samples.count
                 samples.append(buffers)

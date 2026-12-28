@@ -314,6 +314,7 @@ private final class HardwareMetricsCollector: @unchecked Sendable {
 private final class PowerSourceNotificationObserver: @unchecked Sendable {
     private let lock = NSLock()
     private var runLoopSource: CFRunLoopSource?
+    private var isAttached: Bool = false
     private var onChange: (@Sendable () -> Void)?
 
     var isActive: Bool {
@@ -334,6 +335,7 @@ private final class PowerSourceNotificationObserver: @unchecked Sendable {
             let source = unmanagedSource.takeRetainedValue()
             lock.lock()
             self.runLoopSource = source
+            self.isAttached = true
             lock.unlock()
             CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         }
@@ -343,22 +345,48 @@ private final class PowerSourceNotificationObserver: @unchecked Sendable {
         invalidate()
     }
 
+    /// Detaches the CFRunLoopSource while the display is asleep or locked so battery
+    /// fluctuations do not wake the main RunLoop.
+    func setSuspended(_ suspended: Bool) {
+        lock.lock()
+        let source = runLoopSource
+        let currentlyAttached = isAttached
+        if let source {
+            if suspended && currentlyAttached {
+                isAttached = false
+                lock.unlock()
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+                return
+            } else if !suspended && !currentlyAttached {
+                isAttached = true
+                lock.unlock()
+                CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+                return
+            }
+        }
+        lock.unlock()
+    }
+
     func invalidate() {
         lock.lock()
         let source = runLoopSource
+        let wasAttached = isAttached
         runLoopSource = nil
+        isAttached = false
         onChange = nil
         lock.unlock()
 
         if let source {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            if wasAttached {
+                CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
+            }
             CFRunLoopSourceInvalidate(source)
         }
     }
 
     private func fire() {
         lock.lock()
-        let handler = onChange
+        let handler = isAttached ? onChange : nil
         lock.unlock()
         handler?()
     }
@@ -447,6 +475,7 @@ public final class SystemMetricsService: ObservableObject {
     public func setDisplayActive(_ active: Bool) {
         guard isDisplayActive != active else { return }
         isDisplayActive = active
+        powerObserver?.setSuspended(!active)
         guard isMonitoring else { return }
         if active {
             restartSamplingTaskIfNeeded(suppressInitialPowerAlerts: previousBattery == nil, force: true)

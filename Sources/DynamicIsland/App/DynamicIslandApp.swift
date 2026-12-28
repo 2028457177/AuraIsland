@@ -147,6 +147,7 @@ final class AuraIslandAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelega
     private func syncDisplayActiveState() {
         let active = !isScreenAsleep && !isScreenLocked
         store?.setDisplayActive(active)
+        windowController?.setDisplayActive(active)
     }
 
     // MARK: - Status Bar Setup

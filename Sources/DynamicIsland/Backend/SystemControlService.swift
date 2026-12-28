@@ -54,7 +54,8 @@ private struct SystemVolumeReading: Sendable, Equatable {
 }
 
 private final class CoreAudioVolumeBridge: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "com.auraisland.system.coreaudio", qos: .userInitiated)
+    // Utility QoS keeps CoreAudio volume listeners on Apple Silicon efficiency (E) cores.
+    private let queue = DispatchQueue(label: "com.auraisland.system.coreaudio", qos: .utility)
     private var isListening: Bool = false
     private var onStateChanged: (@Sendable (SystemVolumeReading) -> Void)?
     private var systemListenerBlock: AudioObjectPropertyListenerBlock?
@@ -510,6 +511,10 @@ public final class SystemControlService: ObservableObject {
     private let volumeBridge = CoreAudioVolumeBridge()
     private let assertionHolder = KeepAwakeAssertionHolder()
     private var volumeDebounceTask: Task<Void, Never>?
+    private var isMonitoring: Bool = false
+    private var isDisplayActive: Bool = true
+    private var isSystemTabVisible: Bool = false
+    private var isBridgeListening: Bool = false
 
     public init() {}
 
@@ -521,18 +526,47 @@ public final class SystemControlService: ObservableObject {
     // MARK: - Lifecycle
 
     public func startMonitoring() {
-        stopMonitoring()
-        volumeBridge.startListening { [weak self] reading in
-            Task { @MainActor [weak self] in
-                self?.applyVolumeReading(reading)
-            }
-        }
+        isMonitoring = true
+        syncVolumeListenerState()
     }
 
     public func stopMonitoring() {
+        isMonitoring = false
         volumeDebounceTask?.cancel()
         volumeDebounceTask = nil
-        volumeBridge.stopListening()
+        if isBridgeListening {
+            isBridgeListening = false
+            volumeBridge.stopListening()
+        }
+    }
+
+    /// Activates CoreAudio property listeners (and any unsupported-device fallback poll)
+    /// ONLY while the System tab is actually visible and the display is awake.
+    public func setSystemTabVisible(_ visible: Bool) {
+        guard isSystemTabVisible != visible else { return }
+        isSystemTabVisible = visible
+        syncVolumeListenerState()
+    }
+
+    public func setDisplayActive(_ active: Bool) {
+        guard isDisplayActive != active else { return }
+        isDisplayActive = active
+        syncVolumeListenerState()
+    }
+
+    private func syncVolumeListenerState() {
+        let shouldListen = isMonitoring && isDisplayActive && isSystemTabVisible
+        guard shouldListen != isBridgeListening else { return }
+        isBridgeListening = shouldListen
+        if shouldListen {
+            volumeBridge.startListening { [weak self] reading in
+                Task { @MainActor [weak self] in
+                    self?.applyVolumeReading(reading)
+                }
+            }
+        } else {
+            volumeBridge.stopListening()
+        }
     }
 
     /// Always call on app exit to release any active IOKit Keep Awake power assertion cleanly.

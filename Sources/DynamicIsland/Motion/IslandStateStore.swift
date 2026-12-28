@@ -213,9 +213,6 @@ public final class IslandStateStore: ObservableObject {
             guard mode != oldValue else { return }
             if mode == .expanded {
                 lastForwardedBattery = ForwardedBatterySummary(from: metrics.current.battery)
-                if !isSnapshotMode && areServicesRunning && activeTab == .system {
-                    systemControl.refreshVolume()
-                }
             }
             updateProgressVisibility()
             updateMetricsSamplingCadence()
@@ -226,9 +223,6 @@ public final class IslandStateStore: ObservableObject {
             guard activeTab != oldValue else { return }
             tabDirection = activeTab.order > oldValue.order ? 1 : -1
             tabSwipe.reset()
-            if !isSnapshotMode && areServicesRunning && mode == .expanded && activeTab == .system {
-                systemControl.refreshVolume()
-            }
             updateProgressVisibility()
             updateMetricsSamplingCadence()
         }
@@ -450,8 +444,10 @@ public final class IslandStateStore: ObservableObject {
         guard !isSnapshotMode else { return }
         areServicesRunning = true
         media.startMonitoring()
-        metrics.setVisibility(isExpanded: mode == .expanded, isSystemTab: activeTab == .system)
+        let isSystemVisible = mode == .expanded && activeTab == .system
+        metrics.setVisibility(isExpanded: mode == .expanded, isSystemTab: isSystemVisible)
         metrics.startMonitoring()
+        systemControl.setSystemTabVisible(isSystemVisible)
         systemControl.startMonitoring()
         refreshLaunchAtLoginStatus()
     }
@@ -463,12 +459,13 @@ public final class IslandStateStore: ObservableObject {
         systemControl.cleanup()
     }
 
-    /// Suspends background audio taps, media polling, and telemetry while the display is asleep or locked.
+    /// Suspends background audio taps, media polling, telemetry, and CoreAudio listeners while the display is asleep or locked.
     public func setDisplayActive(_ active: Bool) {
         guard !isSnapshotMode else { return }
         AudioSpectrumEngine.shared.setPaused(!active)
         media.setDisplayActive(active)
         metrics.setDisplayActive(active)
+        systemControl.setDisplayActive(active)
     }
 
     // Only the music scrubber and Peek transport display elapsed time.
@@ -480,7 +477,9 @@ public final class IslandStateStore: ObservableObject {
 
     private func updateMetricsSamplingCadence() {
         guard !isSnapshotMode, areServicesRunning else { return }
-        metrics.setVisibility(isExpanded: mode == .expanded, isSystemTab: activeTab == .system)
+        let isSystemVisible = mode == .expanded && activeTab == .system
+        metrics.setVisibility(isExpanded: mode == .expanded, isSystemTab: isSystemVisible)
+        systemControl.setSystemTabVisible(isSystemVisible)
     }
 
     // MARK: - Navigation & Mode Actions

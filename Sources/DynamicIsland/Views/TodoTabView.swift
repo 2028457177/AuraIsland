@@ -172,7 +172,7 @@ public struct TodoTabView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 3) {
+                    LazyVStack(spacing: 3) {
                         ForEach(displayedItems) { item in
                             todoRow(item: item, height: rowHeight)
                         }

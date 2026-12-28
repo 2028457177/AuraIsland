@@ -29,18 +29,23 @@ final class SpectrumView: NSView {
     private var configuration: Configuration?
     private var renderedSize: CGSize = .zero
     private var bars: [CAGradientLayer] = []
+    private var barHeights: [CGFloat] = []
     private var tapers: [CGFloat] = []
+    private var layerHasShadow: Bool = false
     private let easing = CAMediaTimingFunction(name: .easeOut)
     private var subscription: UUID?
     private var player: String?
+    private var subscribedHighDetail: Bool?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
     func configure(style: VisualizerStyle, colors: [Color], player: String, segmented: Bool) {
-        if self.player != player {
+        let highDetail = style != .notch
+        if self.player != player || self.subscribedHighDetail != highDetail {
             stop()
             self.player = player
-            subscription = AudioSpectrumEngine.shared.subscribe(player: player) { [weak self] in
+            self.subscribedHighDetail = highDetail
+            subscription = AudioSpectrumEngine.shared.subscribe(player: player, highDetail: highDetail) { [weak self] in
                 self?.render($0)
             }
         }
@@ -56,6 +61,7 @@ final class SpectrumView: NSView {
         if let subscription { AudioSpectrumEngine.shared.unsubscribe(subscription) }
         subscription = nil
         player = nil
+        subscribedHighDetail = nil
         configuration = nil
         clearBars()
     }
@@ -63,6 +69,7 @@ final class SpectrumView: NSView {
     private func clearBars() {
         for bar in bars { bar.removeFromSuperlayer() }
         bars.removeAll(keepingCapacity: true)
+        barHeights.removeAll(keepingCapacity: true)
     }
 
     override func layout() {
@@ -80,7 +87,8 @@ final class SpectrumView: NSView {
         let colors = config.colors.map { NSColor($0).cgColor }
         let cornerRadius = config.segmented ? 1 : width / 2
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        let hasShadow = style.glowRadius > 0
+        let hasShadow = style.glowRadius > 0 && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        layerHasShadow = hasShadow
         let initialHeight = max(width, bounds.height * style.minHeightRatio)
         let initialBounds = CGRect(x: 0, y: 0, width: width, height: initialHeight)
         let initialShadowPath = hasShadow
@@ -114,6 +122,7 @@ final class SpectrumView: NSView {
             bar.bounds = initialBounds
             layer.addSublayer(bar)
             bars.append(bar)
+            barHeights.append(initialHeight)
         }
     }
 
@@ -125,7 +134,7 @@ final class SpectrumView: NSView {
         let heightScale = renderedSize.height
         let barWidth = style.barWidth ?? 3
         let cornerRadius = config.segmented ? 1 : barWidth / 2
-        let hasShadow = style.glowRadius > 0
+        let hasShadow = layerHasShadow
 
         var rising: [(CAGradientLayer, CGRect)] = []
         var falling: [(CAGradientLayer, CGRect)] = []
@@ -149,8 +158,9 @@ final class SpectrumView: NSView {
             let strength = level * tapers[i]
             let ratio = style.minHeightRatio + strength * (style.maxHeightRatio - style.minHeightRatio)
             let height = max(barWidth, (heightScale * ratio * 2).rounded() / 2)
-            let oldHeight = bar.bounds.height
+            let oldHeight = barHeights[i]
             guard oldHeight != height else { continue }
+            barHeights[i] = height
             let nextBounds = CGRect(x: 0, y: 0, width: barWidth, height: height)
             if height > oldHeight {
                 rising.append((bar, nextBounds))

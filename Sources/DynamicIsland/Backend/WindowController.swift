@@ -267,12 +267,8 @@ public final class IslandWindowController {
     private let hostingView: IslandHitTestHostingView<AnyView>
     private var hotKeyRegistrar: GlobalHotKeyRegistrar?
     private var cancellables: Set<AnyCancellable> = []
-    private var globalClickMonitor: Any?
-    private var localClickMonitor: Any?
-    private var localMouseUpMonitor: Any?
-    private var globalMouseMoveMonitor: Any?
-    private var localMouseMoveMonitor: Any?
-    private var dragWakeMonitor: Any?
+    private var globalEventMonitor: Any?
+    private var localEventMonitor: Any?
     private var screenObserver: NSObjectProtocol?
     private var overlay: IslandOverlaySpace?
     private let fileDropOverlay = FileDropOverlay()
@@ -281,6 +277,8 @@ public final class IslandWindowController {
     private var lastTrackedHoverInside: Bool = false
     private var isLocalDragActive: Bool = false
     private var didObserveGlobalDrag: Bool = false
+    private var isDisplayActive: Bool = true
+    private var lastDragPasteboardCheckUptime: TimeInterval = 0
 
     // Cached screen-space geometry updated on panel resize / interactive size change
     // to avoid repeated AppKit ObjC bounds/frame queries on every 120Hz global mouse move.
@@ -347,29 +345,40 @@ public final class IslandWindowController {
 
     deinit {
         dragFinishTask?.cancel()
-        if let globalClickMonitor {
-            NSEvent.removeMonitor(globalClickMonitor)
+        if let globalEventMonitor {
+            NSEvent.removeMonitor(globalEventMonitor)
         }
-        if let localClickMonitor {
-            NSEvent.removeMonitor(localClickMonitor)
-        }
-        if let localMouseUpMonitor {
-            NSEvent.removeMonitor(localMouseUpMonitor)
-        }
-        if let globalMouseMoveMonitor {
-            NSEvent.removeMonitor(globalMouseMoveMonitor)
-        }
-        if let localMouseMoveMonitor {
-            NSEvent.removeMonitor(localMouseMoveMonitor)
-        }
-        if let dragWakeMonitor {
-            NSEvent.removeMonitor(dragWakeMonitor)
+        if let localEventMonitor {
+            NSEvent.removeMonitor(localEventMonitor)
         }
         if let screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
         }
         if let spaceObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver)
+        }
+    }
+
+    // MARK: - Display Sleep / Lock Lifecycle
+
+    /// Suspends global/local NSEvent monitors while the display is asleep or locked
+    /// so external pointer jitter cannot wake the process.
+    public func setDisplayActive(_ active: Bool) {
+        guard isDisplayActive != active else { return }
+        isDisplayActive = active
+        if active {
+            installEventMonitors()
+            syncCachedGeometry()
+            updateMousePassthrough()
+        } else {
+            removeEventMonitors()
+            dragFinishTask?.cancel()
+            dragFinishTask = nil
+            didObserveGlobalDrag = false
+            isLocalDragActive = false
+            lastDragPasteboardCheckUptime = 0
+            fileDropOverlay.hide()
+            panel.ignoresMouseEvents = true
         }
     }
 
@@ -408,31 +417,7 @@ public final class IslandWindowController {
         panel.ignoresMouseEvents = true
         hotKeyRegistrar?.unregister()
         hotKeyRegistrar = nil
-
-        if let monitor = globalClickMonitor {
-            NSEvent.removeMonitor(monitor)
-            globalClickMonitor = nil
-        }
-        if let monitor = localClickMonitor {
-            NSEvent.removeMonitor(monitor)
-            localClickMonitor = nil
-        }
-        if let monitor = localMouseUpMonitor {
-            NSEvent.removeMonitor(monitor)
-            localMouseUpMonitor = nil
-        }
-        if let monitor = globalMouseMoveMonitor {
-            NSEvent.removeMonitor(monitor)
-            globalMouseMoveMonitor = nil
-        }
-        if let monitor = localMouseMoveMonitor {
-            NSEvent.removeMonitor(monitor)
-            localMouseMoveMonitor = nil
-        }
-        if let monitor = dragWakeMonitor {
-            NSEvent.removeMonitor(monitor)
-            dragWakeMonitor = nil
-        }
+        removeEventMonitors()
         if let observer = screenObserver {
             NotificationCenter.default.removeObserver(observer)
             screenObserver = nil
@@ -585,6 +570,7 @@ public final class IslandWindowController {
             self.dragFinishTask?.cancel()
             self.dragFinishTask = nil
             self.didObserveGlobalDrag = false
+            self.lastDragPasteboardCheckUptime = 0
             self.baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
             self.lastDragPasteboardChangeCount = nil
             self.lastDragContainsFiles = false
@@ -686,71 +672,69 @@ public final class IslandWindowController {
     }
 
     private func installEventMonitors() {
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown]
-        ) { [weak self] _ in
-            Self.runOnMainActor {
-                self?.handleOutsideClickIfNeeded()
-            }
-        }
+        removeEventMonitors()
 
-        localClickMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown]
+        // Consolidate all global event subscriptions into one WindowServer monitor.
+        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseDragged, .leftMouseUp]
         ) { [weak self] event in
-            let isLeftDown = event.type == .leftMouseDown
+            let type = event.type
+            let screenLocation = event.window == nil ? event.locationInWindow : NSEvent.mouseLocation
             Self.runOnMainActor {
-                if isLeftDown {
-                    self?.store.tabSwipe.reset()
-                    self?.isLocalDragActive = true
-                }
-                self?.handleOutsideClickIfNeeded()
-            }
-            return event
-        }
-
-        localMouseUpMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseUp]
-        ) { [weak self] event in
-            Self.runOnMainActor {
-                self?.finishDrag()
-            }
-            return event
-        }
-
-        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.mouseMoved]
-        ) { [weak self] _ in
-            Self.runOnMainActor {
-                self?.handlePointerHoverTracking()
-            }
-        }
-
-        localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.mouseMoved]
-        ) { [weak self] event in
-            Self.runOnMainActor {
-                self?.handlePointerHoverTracking()
-            }
-            return event
-        }
-
-        dragWakeMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDragged, .leftMouseUp]
-        ) { [weak self] event in
-            let isUp = event.type == .leftMouseUp
-            Self.runOnMainActor {
-                if isUp {
-                    self?.finishDrag()
-                } else {
-                    self?.handleGlobalDragEvent()
+                guard let self else { return }
+                switch type {
+                case .mouseMoved:
+                    self.handlePointerHoverTracking(at: screenLocation)
+                case .leftMouseDown, .rightMouseDown:
+                    self.handleOutsideClickIfNeeded(at: screenLocation)
+                case .leftMouseDragged:
+                    self.handleGlobalDragEvent(at: screenLocation)
+                case .leftMouseUp:
+                    self.finishDrag()
+                default:
+                    break
                 }
             }
+        }
+
+        // Consolidate local monitors into a single hook.
+        localEventMonitor = NSEvent.addLocalMonitorForEvents(
+            matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .leftMouseUp]
+        ) { [weak self] event in
+            let type = event.type
+            Self.runOnMainActor {
+                guard let self else { return }
+                switch type {
+                case .mouseMoved:
+                    self.handlePointerHoverTracking(at: NSEvent.mouseLocation)
+                case .leftMouseDown:
+                    self.store.tabSwipe.reset()
+                    self.isLocalDragActive = true
+                    self.handleOutsideClickIfNeeded(at: NSEvent.mouseLocation)
+                case .rightMouseDown:
+                    self.handleOutsideClickIfNeeded(at: NSEvent.mouseLocation)
+                case .leftMouseUp:
+                    self.finishDrag()
+                default:
+                    break
+                }
+            }
+            return event
         }
     }
 
-    private func handlePointerHoverTracking() {
-        let mouse = NSEvent.mouseLocation
+    private func removeEventMonitors() {
+        if let monitor = globalEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalEventMonitor = nil
+        }
+        if let monitor = localEventMonitor {
+            NSEvent.removeMonitor(monitor)
+            localEventMonitor = nil
+        }
+    }
 
+    private func handlePointerHoverTracking(at mouse: NSPoint) {
         // Fast-path: when settled in collapsed mode with click-through enabled and no active drag/edit,
         // ignore all global pointer movement well below the 33.5pt notch strip (>95% of desktop mouse events).
         if store.mode == .collapsed &&
@@ -802,9 +786,7 @@ public final class IslandWindowController {
         }
     }
 
-    private func handleOutsideClickIfNeeded() {
-        let clickPoint = NSEvent.mouseLocation
-
+    private func handleOutsideClickIfNeeded(at clickPoint: NSPoint) {
         if store.mode == .collapsed &&
             !store.isEditingTodo &&
             panel.ignoresMouseEvents &&
@@ -843,6 +825,7 @@ public final class IslandWindowController {
 
         if hadGlobalDrag || wasDraggingFile {
             didObserveGlobalDrag = false
+            lastDragPasteboardCheckUptime = 0
             baselineDragChangeCount = NSPasteboard(name: .drag).changeCount
             lastDragPasteboardChangeCount = nil
             lastDragContainsFiles = false
@@ -865,12 +848,11 @@ public final class IslandWindowController {
         updateMousePassthrough()
     }
 
-    private func handleGlobalDragEvent() {
+    private func handleGlobalDragEvent(at mouse: NSPoint) {
         guard !isLocalDragActive else { return }
         dragFinishTask?.cancel()
         dragFinishTask = nil
         didObserveGlobalDrag = true
-        let mouse = NSEvent.mouseLocation
         // Reject both horizontal and vertical misses before any pasteboard IPC.
         let wakeWidth = max(510, store.notchMetrics.cameraSafeWidth + 305)
         let wakeHeight = max(148, store.notchMetrics.height + 114)
@@ -890,6 +872,20 @@ public final class IslandWindowController {
             }
             return
         }
+
+        // If we already confirmed this active drag carries files, skip repeated pasteboard XPC
+        // while the pointer moves inside `wakeZone`.
+        if store.isDraggingFile && lastDragContainsFiles {
+            return
+        }
+
+        // Throttle `.drag` pasteboard XPC during 120Hz non-file drags (e.g. moving window titlebars
+        // or browser tabs near the top bezel) to at most once every 150ms.
+        let now = ProcessInfo.processInfo.systemUptime
+        if (now - lastDragPasteboardCheckUptime) < 0.15 {
+            return
+        }
+        lastDragPasteboardCheckUptime = now
 
         // Only wake if `NSPasteboard(name: .drag).changeCount` ACTUALLY incremented since the last completed drag!
         // Normal window moves, text selections, and scrollbar drags never increment `.drag` changeCount,

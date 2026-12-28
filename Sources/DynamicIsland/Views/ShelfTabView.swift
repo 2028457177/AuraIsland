@@ -526,9 +526,7 @@ private struct ShelfThumbnail: View {
                 guard !Task.isCancelled else { return }
                 if let thumbnail {
                     state.thumbnail = thumbnail
-                } else if FileManager.default.fileExists(atPath: item.url.path) {
-                    let icon = NSWorkspace.shared.icon(forFile: item.url.path)
-                    icon.size = NSSize(width: 32, height: 32)
+                } else if let icon = await shelf.fileIcon(for: item), !Task.isCancelled {
                     state.icon = icon
                 }
             }

@@ -13,6 +13,7 @@ public struct ProceduralArtworkView: View, Equatable {
 
     public static func == (lhs: ProceduralArtworkView, rhs: ProceduralArtworkView) -> Bool {
         lhs.track.id == rhs.track.id
+            && lhs.track.artworkRevision == rhs.track.artworkRevision
             && lhs.track.artworkData?.count == rhs.track.artworkData?.count
             && lhs.track.palette.seed == rhs.track.palette.seed
             && lhs.size == rhs.size

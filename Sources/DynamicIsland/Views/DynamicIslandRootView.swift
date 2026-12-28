@@ -227,19 +227,9 @@ public struct DynamicIslandRootView: View {
                     opacity: baseAuroraOpacity,
                     speed: store.isDraggingFile ? 42 : 20,
                     isActive: animateSurface,
-                    staticAngleDegrees: store.isSnapshotMode ? 42 : nil
-                )
-                .mask(
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0.0),
-                            .init(color: .clear, location: dim.hasHardwareNotch ? 0.12 : 0.04),
-                            .init(color: .white, location: dim.hasHardwareNotch ? 0.34 : 0.20),
-                            .init(color: .white, location: 1.0)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
+                    staticAngleDegrees: store.isSnapshotMode ? 42 : nil,
+                    topClearEnd: dim.hasHardwareNotch ? 0.12 : 0.04,
+                    topSolidStart: dim.hasHardwareNotch ? 0.34 : 0.20
                 )
                 .opacity(surfaceVisibility)
                 .allowsHitTesting(false)

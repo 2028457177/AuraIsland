@@ -23,6 +23,8 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
     @Environment(\.islandHighlightStart) private var highlightStart
     public let isActive: Bool
     public let staticAngleDegrees: Double?
+    public let topClearEnd: Double
+    public let topSolidStart: Double
 
     public init(
         shape: S,
@@ -31,7 +33,9 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
         opacity: Double = 0.55,
         speed: Double = 24,
         isActive: Bool = true,
-        staticAngleDegrees: Double? = nil
+        staticAngleDegrees: Double? = nil,
+        topClearEnd: Double = 0.0,
+        topSolidStart: Double = 0.0
     ) {
         self.shape = shape
         self.colors = colors
@@ -40,6 +44,8 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
         self.speed = speed
         self.isActive = isActive
         self.staticAngleDegrees = staticAngleDegrees
+        self.topClearEnd = topClearEnd
+        self.topSolidStart = topSolidStart
     }
 
     public var body: some View {
@@ -55,27 +61,60 @@ public struct IslandAuroraBorderOverlay<S: Shape>: View {
     @ViewBuilder
     private func strokeLayer(angleDegrees: Double) -> some View {
         let baseColors: [Color] = colors.isEmpty ? IslandTheme.defaultTheme.swatchColors : colors
-        let rimStops: [Color] = [
-            Color.white.opacity(0.28),
-            baseColors[0].opacity(0.75),
-            Color.white.opacity(0.08),
-            baseColors[min(1, baseColors.count - 1)].opacity(0.65),
-            Color.white.opacity(0.05),
-            baseColors.last?.opacity(0.45) ?? Color.white.opacity(0.25),
-            Color.white.opacity(0.28)
-        ]
+        let c0 = baseColors[0]
+        let c1 = baseColors[min(1, baseColors.count - 1)]
+        let cLast = baseColors.last ?? Color.white
 
-        shape
-            .stroke(
-                LinearGradient(
-                    colors: rimStops,
-                    startPoint: .bottomLeading,
-                    endPoint: UnitPoint(x: 1, y: angleDegrees / 90)
-                ),
-                style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-            )
-            .opacity(opacity)
-            .allowsHitTesting(false)
+        if topSolidStart > 0.001 {
+            // Bake the bezel top-fade directly into vertical stroke stops so both top ears stay
+            // 100% clear with ZERO offscreen `.mask` render target during 120fps morphing.
+            let clearEnd = min(0.95, max(0.0, topClearEnd))
+            let solidStart = min(0.98, max(clearEnd + 0.02, topSolidStart))
+            let mid1 = solidStart + (1.0 - solidStart) * 0.28
+            let mid2 = solidStart + (1.0 - solidStart) * 0.58
+            let mid3 = solidStart + (1.0 - solidStart) * 0.84
+            shape
+                .stroke(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: clearEnd),
+                            .init(color: c0.opacity(0.68), location: solidStart),
+                            .init(color: Color.white.opacity(0.14), location: mid1),
+                            .init(color: c1.opacity(0.65), location: mid2),
+                            .init(color: cLast.opacity(0.45), location: mid3),
+                            .init(color: Color.white.opacity(0.28), location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                )
+                .opacity(opacity)
+                .allowsHitTesting(false)
+        } else {
+            let rimStops: [Color] = [
+                Color.white.opacity(0.28),
+                c0.opacity(0.75),
+                Color.white.opacity(0.08),
+                c1.opacity(0.65),
+                Color.white.opacity(0.05),
+                cLast.opacity(0.45),
+                Color.white.opacity(0.28)
+            ]
+
+            shape
+                .stroke(
+                    LinearGradient(
+                        colors: rimStops,
+                        startPoint: .bottomLeading,
+                        endPoint: UnitPoint(x: 1, y: angleDegrees / 90)
+                    ),
+                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
+                )
+                .opacity(opacity)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -213,7 +252,9 @@ public extension View {
         opacity: Double = 0.55,
         speed: Double = 24,
         isActive: Bool = true,
-        staticAngleDegrees: Double? = nil
+        staticAngleDegrees: Double? = nil,
+        topClearEnd: Double = 0.0,
+        topSolidStart: Double = 0.0
     ) -> some View {
         overlay {
             IslandAuroraBorderOverlay(
@@ -223,7 +264,9 @@ public extension View {
                 opacity: opacity,
                 speed: speed,
                 isActive: isActive,
-                staticAngleDegrees: staticAngleDegrees
+                staticAngleDegrees: staticAngleDegrees,
+                topClearEnd: topClearEnd,
+                topSolidStart: topSolidStart
             )
         }
     }

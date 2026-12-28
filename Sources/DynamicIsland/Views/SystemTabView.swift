@@ -363,7 +363,7 @@ private final class VolumeDragState: ObservableObject {
     @Published var isHovering: Bool = false
 }
 
-// MARK: - Smooth Gradient-Area Sparkline
+// MARK: - Smooth Gradient-Area Sparkline (Single-Pass Canvas)
 
 private struct SparklineAreaChart: View, Equatable {
     let points: [Double]
@@ -374,75 +374,61 @@ private struct SparklineAreaChart: View, Equatable {
     let usesPrecisionGrid: Bool
 
     var body: some View {
-        GeometryReader { proxy in
-            let w = max(1, proxy.size.width)
-            let h = max(1, proxy.size.height)
+        Canvas { context, size in
+            let w = max(1, size.width)
+            let h = max(1, size.height)
             let normalized = normalizedPoints(in: CGSize(width: w, height: h))
 
-            ZStack {
-                VStack {
-                    Rectangle().fill(gridColor.opacity(0.75)).frame(height: 0.5)
-                    Spacer()
-                    if usesPrecisionGrid {
-                        Rectangle().fill(gridColor.opacity(0.45)).frame(height: 0.5)
-                        Spacer()
-                    }
-                    Rectangle().fill(gridColor.opacity(0.85)).frame(height: 0.5)
+            // Top & bottom grid rules
+            context.fill(Path(CGRect(x: 0, y: 0, width: w, height: 0.5)), with: .color(gridColor.opacity(0.75)))
+            context.fill(Path(CGRect(x: 0, y: h - 0.5, width: w, height: 0.5)), with: .color(gridColor.opacity(0.85)))
+
+            if usesPrecisionGrid {
+                context.fill(Path(CGRect(x: 0, y: h * 0.5 - 0.25, width: w, height: 0.5)), with: .color(gridColor.opacity(0.45)))
+                let thirdW = w / 3.0
+                context.fill(Path(CGRect(x: thirdW, y: 0, width: 0.5, height: h)), with: .color(gridColor.opacity(0.35)))
+                context.fill(Path(CGRect(x: thirdW * 2.0, y: 0, width: 0.5, height: h)), with: .color(gridColor.opacity(0.35)))
+            }
+
+            if normalized.count >= 2 {
+                let linePath = smoothPath(through: normalized)
+                let areaPath = closedAreaPath(from: linePath, points: normalized, height: h)
+
+                context.fill(
+                    areaPath,
+                    with: .linearGradient(
+                        Gradient(colors: [
+                            accentColor.opacity(0.38),
+                            accentColor.opacity(0.11),
+                            Color.clear
+                        ]),
+                        startPoint: .zero,
+                        endPoint: CGPoint(x: 0, y: h)
+                    )
+                )
+
+                context.drawLayer { layerCtx in
+                    layerCtx.addFilter(.shadow(color: accentColor.opacity(0.21), radius: 2.5, x: 0, y: 1))
+                    layerCtx.stroke(
+                        linePath,
+                        with: .linearGradient(
+                            Gradient(colors: lineColors),
+                            startPoint: .zero,
+                            endPoint: CGPoint(x: w, y: 0)
+                        ),
+                        style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
+                    )
                 }
 
-                if usesPrecisionGrid {
-                    HStack {
-                        Spacer()
-                        Rectangle().fill(gridColor.opacity(0.35)).frame(width: 0.5)
-                        Spacer()
-                        Rectangle().fill(gridColor.opacity(0.35)).frame(width: 0.5)
-                        Spacer()
-                    }
-                }
-
-                if normalized.count >= 2 {
-                    let linePath = smoothPath(through: normalized)
-                    let areaPath = closedAreaPath(from: linePath, points: normalized, height: h)
-
-                    areaPath
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    accentColor.opacity(0.38),
-                                    accentColor.opacity(0.11),
-                                    Color.clear
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-
-                    linePath
-                        .stroke(
-                            LinearGradient(
-                                colors: lineColors,
-                                startPoint: .leading,
-                                endPoint: .trailing
-                            ),
-                            style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)
-                        )
-                        .shadow(color: accentColor.opacity(0.21), radius: 2.5, x: 0, y: 1)
-
-                    if let last = normalized.last {
-                        ZStack {
-                            Circle()
-                                .fill(accentColor.opacity(0.26))
-                                .frame(width: 11, height: 11)
-                            Circle()
-                                .fill(dotColor)
-                                .frame(width: 5.5, height: 5.5)
-                                .shadow(color: accentColor.opacity(0.85), radius: 3.5, x: 0, y: 0)
-                        }
-                        .position(last)
-                    }
+                if let last = normalized.last {
+                    let haloRect = CGRect(x: last.x - 5.5, y: last.y - 5.5, width: 11, height: 11)
+                    context.fill(Path(ellipseIn: haloRect), with: .color(accentColor.opacity(0.26)))
+                    let dotRect = CGRect(x: last.x - 2.75, y: last.y - 2.75, width: 5.5, height: 5.5)
+                    context.fill(Path(ellipseIn: dotRect), with: .color(dotColor))
                 }
             }
         }
+        .accessibilityHidden(true)
     }
 
     private func normalizedPoints(in size: CGSize) -> [CGPoint] {

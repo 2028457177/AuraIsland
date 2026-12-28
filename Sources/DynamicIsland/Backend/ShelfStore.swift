@@ -149,7 +149,7 @@ enum ShelfDropLoader {
     }
 }
 
-/// Serializes ImageIO thumbnail decoding off the main actor.
+/// Serializes ImageIO thumbnail & Finder file-icon loading off the main actor.
 /// Skipped rows can cancel while waiting here, before opening a file or allocating a decode buffer.
 private actor ShelfThumbnailLoader {
     static let shared = ShelfThumbnailLoader()
@@ -168,6 +168,16 @@ private actor ShelfThumbnailLoader {
             return CGImageSourceCreateThumbnailAtIndex(source, 0, thumbnailOptions as CFDictionary)
         }
     }
+
+    func loadFileIcon(_ url: URL) -> NSImage? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool {
+            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            icon.size = NSSize(width: 32, height: 32)
+            return icon
+        }
+    }
 }
 
 @MainActor
@@ -178,14 +188,21 @@ public final class ShelfStore: ObservableObject {
 
     private let persistToDefaults: Bool
     private let thumbnails = NSCache<NSUUID, NSImage>()
+    private let fileIcons = NSCache<NSUUID, NSImage>()
+    private var restoreTask: Task<Void, Never>?
 
     public init(persistToDefaults: Bool = true) {
         thumbnails.countLimit = 24
         thumbnails.totalCostLimit = 512 * 1024
+        fileIcons.countLimit = 32
         self.persistToDefaults = persistToDefaults
         if persistToDefaults {
-            restorePersistedFiles()
+            restorePersistedFilesAsync()
         }
+    }
+
+    deinit {
+        restoreTask?.cancel()
     }
 
     public var isEmpty: Bool { items.isEmpty }
@@ -202,6 +219,18 @@ public final class ShelfStore: ObservableObject {
         let image = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
         thumbnails.setObject(image, forKey: key, cost: cg.bytesPerRow * cg.height)
         return image
+    }
+
+    /// Loads Finder file icons off the main actor so scrolling or opening the Shelf tab
+    /// never blocks the UI thread on LaunchServices / iCloud Drive disk stat.
+    func fileIcon(for item: ShelfFileItem) async -> NSImage? {
+        guard !Task.isCancelled else { return nil }
+        let key = item.id as NSUUID
+        if let cached = fileIcons.object(forKey: key) { return cached }
+        guard let icon = await ShelfThumbnailLoader.shared.loadFileIcon(item.url),
+              !Task.isCancelled, items.contains(where: { $0.id == item.id }) else { return nil }
+        fileIcons.setObject(icon, forKey: key)
+        return icon
     }
 
     @discardableResult
@@ -225,6 +254,7 @@ public final class ShelfStore: ObservableObject {
     public func removeItem(id: UUID) {
         items.removeAll { $0.id == id }
         thumbnails.removeObject(forKey: id as NSUUID)
+        fileIcons.removeObject(forKey: id as NSUUID)
         savePersistedFiles()
     }
 
@@ -303,35 +333,56 @@ public final class ShelfStore: ObservableObject {
     public func clearAll() {
         items.removeAll()
         thumbnails.removeAllObjects()
+        fileIcons.removeAllObjects()
         savePersistedFiles()
     }
 
     /// Internal QA snapshot loader (never persisted or exposed to production UI).
     internal func loadSnapshotItems(_ previewItems: [ShelfFileItem]) {
         thumbnails.removeAllObjects()
+        fileIcons.removeAllObjects()
         items = previewItems
     }
 
     // MARK: - Persistence
 
-    private func restorePersistedFiles() {
-        guard let savedPaths = UserDefaults.standard.stringArray(forKey: Self.persistedPathsKey) else {
+    private func restorePersistedFilesAsync() {
+        guard let savedPaths = UserDefaults.standard.stringArray(forKey: Self.persistedPathsKey),
+              !savedPaths.isEmpty
+        else {
             return
         }
-        var restored: [ShelfFileItem] = []
-        var validPaths: [String] = []
-        var seen = Set<URL>()
-        for path in savedPaths {
-            guard FileManager.default.fileExists(atPath: path) else { continue }
-            let url = URL(fileURLWithPath: path).standardizedFileURL
-            guard seen.insert(url).inserted else { continue }
-            let item = ShelfFileItem.from(url: url)
-            restored.append(item)
-            validPaths.append(url.path)
-        }
-        items = restored
-        if validPaths.count != savedPaths.count {
-            UserDefaults.standard.set(validPaths, forKey: Self.persistedPathsKey)
+        restoreTask?.cancel()
+        restoreTask = Task { [weak self] in
+            let result: ([ShelfFileItem], [String]) = await Task.detached(priority: .utility) {
+                var restored: [ShelfFileItem] = []
+                var validPaths: [String] = []
+                var seen = Set<URL>()
+                for path in savedPaths {
+                    guard !Task.isCancelled else { break }
+                    guard FileManager.default.fileExists(atPath: path) else { continue }
+                    let url = URL(fileURLWithPath: path).standardizedFileURL
+                    guard seen.insert(url).inserted else { continue }
+                    restored.append(ShelfFileItem.from(url: url))
+                    validPaths.append(url.path)
+                }
+                return (restored, validPaths)
+            }.value
+
+            guard !Task.isCancelled, let self else { return }
+            let (restored, validPaths) = result
+            if self.items.isEmpty {
+                self.items = restored
+            } else if !restored.isEmpty {
+                let existing = Set(self.items.map { $0.url.standardizedFileURL })
+                let merged = restored.filter { !existing.contains($0.url.standardizedFileURL) }
+                if !merged.isEmpty {
+                    self.items.append(contentsOf: merged)
+                }
+            }
+            if validPaths.count != savedPaths.count {
+                UserDefaults.standard.set(validPaths, forKey: Self.persistedPathsKey)
+            }
         }
     }
 
