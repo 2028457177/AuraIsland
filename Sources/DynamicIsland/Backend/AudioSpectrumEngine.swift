@@ -32,7 +32,6 @@ final class AudioSpectrumEngine {
     private var generation = 0
     private var stopCapture: (() -> Void)?
     private var pendingStop: DispatchWorkItem?
-    private let deliveryState = OSAllocatedUnfairLock(initialState: (levels: [CGFloat]?.none, scheduled: false))
     private let analysisConfig = OSAllocatedUnfairLock(initialState: SpectrumAnalysisConfig.compact)
 
     private init() {
@@ -110,27 +109,37 @@ final class AudioSpectrumEngine {
         activePlayer = player
         let current = generation
         if #available(macOS 14.2, *) {
-            let deliveryState = self.deliveryState
+            let deliveryState = OSAllocatedUnfairLock(initialState: (levels: [CGFloat]?.none, scheduled: false))
             let configLock = self.analysisConfig
-            let capture = PlayerTap(queue: queue, configLock: configLock) { [weak self] levels in
-                let shouldSchedule = deliveryState.withLock { state -> Bool in
-                    state.levels = levels
-                    if state.scheduled { return false }
-                    state.scheduled = true
-                    return true
-                }
-                guard shouldSchedule else { return }
-                DispatchQueue.main.async {
-                    let latest = deliveryState.withLock { state -> [CGFloat]? in
-                        let value = state.levels
-                        state.levels = nil
-                        state.scheduled = false
-                        return value
+            let capture = PlayerTap(
+                queue: queue,
+                configLock: configLock,
+                publish: { [weak self] levels in
+                    let shouldSchedule = deliveryState.withLock { state -> Bool in
+                        state.levels = levels
+                        if state.scheduled { return false }
+                        state.scheduled = true
+                        return true
                     }
-                    guard let self, self.generation == current, let latest else { return }
-                    for consumer in self.consumers.values { consumer.update(latest) }
+                    guard shouldSchedule else { return }
+                    DispatchQueue.main.async {
+                        let latest = deliveryState.withLock { state -> [CGFloat]? in
+                            let value = state.levels
+                            state.levels = nil
+                            state.scheduled = false
+                            return value
+                        }
+                        guard let self, self.generation == current, let latest else { return }
+                        for consumer in self.consumers.values { consumer.update(latest) }
+                    }
+                },
+                onFailure: { [weak self] in
+                    DispatchQueue.main.async {
+                        guard let self, self.generation == current else { return }
+                        self.stop()
+                    }
                 }
-            }
+            )
             queue.async { capture.start(player: player) }
             stopCapture = { [queue] in queue.async { capture.stop() } }
         }
@@ -138,10 +147,6 @@ final class AudioSpectrumEngine {
 
     private func stop() {
         generation += 1
-        deliveryState.withLock { state in
-            state.levels = nil
-            state.scheduled = false
-        }
         stopCapture?()
         stopCapture = nil
         activePlayer = nil
@@ -152,6 +157,7 @@ private struct StereoBlock {
     var mid: [Float]
     var side: [Float]
     var count = 0
+    var signaled = false
 
     init(capacity: Int) {
         mid = Array(repeating: 0, count: capacity)
@@ -192,20 +198,23 @@ private final class PlayerTap: @unchecked Sendable {
     private let configLock: OSAllocatedUnfairLock<SpectrumAnalysisConfig>
     private let ready: DispatchSourceUserDataAdd
     private let publish: ([CGFloat]) -> Void
+    private let onFailure: () -> Void
 
     init(
         queue: DispatchQueue,
         configLock: OSAllocatedUnfairLock<SpectrumAnalysisConfig>,
-        publish: @escaping ([CGFloat]) -> Void
+        publish: @escaping ([CGFloat]) -> Void,
+        onFailure: @escaping () -> Void
     ) {
         self.queue = queue
         self.configLock = configLock
         self.publish = publish
+        self.onFailure = onFailure
         ready = DispatchSource.makeUserDataAddSource(queue: queue)
         ready.resume()
     }
 
-    func start(player: String, retries: Int = 3) {
+    func start(player: String, retries: Int = 6) {
         guard !ready.isCancelled else { return }
         // A playback notification can precede registration of the audio process.
         let processes = Self.processIDs(for: player)
@@ -214,6 +223,8 @@ private final class PlayerTap: @unchecked Sendable {
                 queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                     self?.start(player: player, retries: retries - 1)
                 }
+            } else {
+                onFailure()
             }
             return
         }
@@ -221,9 +232,17 @@ private final class PlayerTap: @unchecked Sendable {
         description.name = "AuraIsland"
         description.isPrivate = true
         description.muteBehavior = .unmuted
-        guard AudioHardwareCreateProcessTap(description, &tap) == noErr else { return }
+        guard AudioHardwareCreateProcessTap(description, &tap) == noErr else {
+            onFailure()
+            return
+        }
         var started = false
-        defer { if !started { stop() } }
+        defer {
+            if !started {
+                stop()
+                onFailure()
+            }
+        }
 
         var format = AudioStreamBasicDescription()
         var size = UInt32(MemoryLayout.size(ofValue: format))
@@ -254,6 +273,7 @@ private final class PlayerTap: @unchecked Sendable {
         let configLock = self.configLock
         ready.setEventHandler { [publish] in
             block.count = 0
+            block.signaled = false
             input.withLockUnchecked { swap(&$0, &block) }
             guard block.count > 0 else { return }
             let includeSide = configLock.withLock { $0.includeSide }
@@ -266,9 +286,11 @@ private final class PlayerTap: @unchecked Sendable {
             let targetHz = configLock.withLockIfAvailable { $0.targetHz } ?? 16
             let threshold = max(256, Int(sampleRate / targetHz))
             _ = input.withLockIfAvailableUnchecked { samples in
-                let previous = samples.count
                 samples.append(buffers)
-                if previous < threshold && samples.count >= threshold { ready.add(data: 1) }
+                if !samples.signaled && samples.count >= threshold {
+                    samples.signaled = true
+                    ready.add(data: 1)
+                }
             }
         }) == noErr, let io else { return }
         started = AudioDeviceStart(device, io) == noErr
